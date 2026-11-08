@@ -1,0 +1,65 @@
+import type { Place, Places } from './places.ts'
+
+export type ConnState = 'connecting' | 'waiting' | 'connected' | 'offline'
+
+export interface Status {
+  state: ConnState
+  /** 未接続の理由 */
+  error?: string
+  /** Native Messaging のホストが見つからない、または Patchouli に拡張機能が登録されていない */
+  unregistered?: boolean
+}
+
+export interface LibraryInfo {
+  name: string | null
+}
+
+/** ページから保存するもの。 */
+export type SaveItem =
+  | { kind: 'image' | 'audio' | 'video'; src: string; alt?: string }
+  | { kind: 'url'; url: string; title?: string }
+
+/** ポップアップ・設定・ページから、バックグラウンドへ送るもの。 */
+export type Request =
+  | { type: 'status' }
+  | { type: 'places' }
+  | { type: 'library' }
+  | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place; tags: string[] }
+  | { type: 'save'; item: SaveItem; target?: Place }
+  | { type: 'open-app'; id?: string }
+  | { type: 'reader'; tabId: number }
+
+export interface Responses {
+  status: Status
+  places: Places
+  library: LibraryInfo
+  clip: null
+  save: boolean
+  'open-app': null
+  reader: null
+}
+
+/** バックグラウンドから、ページへ送るもの。 */
+export type TabRequest = { type: 'fetch'; url: string; limit: number } | { type: 'extract' } | { type: 'reader' }
+
+export type Fetched = { data: string; mime: string } | { tooLarge: true } | { error: string }
+
+export interface Extracted {
+  title: string
+  /** 画像・動画・音声の位置に imageToken(i) を置いた本文 */
+  markdown: string
+  media: { kind: MediaKind; src: string; alt: string; html: string }[]
+}
+
+export type MediaKind = 'image' | 'video' | 'audio'
+
+export const imageToken = (i: number) => `PATCHOULIIMAGE${i}TOKEN`
+
+/** バックグラウンドから、ポップアップと設定に知らせるもの。 */
+export type Broadcast = { type: 'status-changed'; status: Status }
+
+export function ask<R extends Request>(req: R): Promise<Responses[R['type']]> {
+  return browser.runtime.sendMessage(req) as Promise<Responses[R['type']]>
+}
+
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))

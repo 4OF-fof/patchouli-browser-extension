@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Patchouli Web クリッパー",
+  "version": "0.1.0",
+  "description": "Web ページの画像・音声・動画・リンクと、ページの URL や本文を Patchouli に保存",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "patchouli-clipper@4of.dev",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["nativeMessaging", "storage", "contextMenus", "activeTab", "tabs", "scripting"],
+  "optional_permissions": ["cookies"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Patchouli に保存",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/32.png",
+      "32": "icons/32.png"
+    }
+  },
+  "commands": {
+    "toggle-reader": {
+      "suggested_key": { "default": "Alt+Shift+R" },
+      "description": "リーダー表示に切り替え"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "48": "icons/128.png",
+    "96": "icons/128.png"
+  }
+}

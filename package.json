@@ -1,0 +1,23 @@
+{
+  "name": "patchouli-clipper-firefox",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc && node build.ts",
+    "dev": "tsc && node build.ts --dev",
+    "watch": "node build.ts --dev --watch"
+  },
+  "devDependencies": {
+    "@types/firefox-webext-browser": "^143.0.1",
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "typescript": "~6.0.3"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "defuddle": "^0.19.6"
+  }
+}
