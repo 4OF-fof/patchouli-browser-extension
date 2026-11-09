@@ -14,5 +14,5 @@ export const STATE_COLOR: Record<ConnState, string> = {
   offline: 'var(--danger)',
 }
 
-export const NOT_REGISTERED = 'この拡張機能は Patchouli のコネクタに登録されていません。'
+export const NOT_REGISTERED = 'Patchouli が見つかりません。'
 export const WAITING_HINT = 'Patchouli に表示された確認ダイアログで許可すると、保存できるようになります。'

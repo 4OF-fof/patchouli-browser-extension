@@ -175,11 +175,6 @@ async function main() {
         ),
       )
     } else if (s === 'offline') {
-      const copy = h('button', { type: 'button', class: 'btn' }, icon('copy', 14, { stroke: 2 }), '拡張機能 ID をコピー')
-      copy.addEventListener('click', async () => {
-        await navigator.clipboard.writeText(browser.runtime.id)
-        replace(copy, icon('check', 14, { stroke: 2 }), 'コピーしました')
-      })
       replace(
         notice,
         h(
@@ -187,7 +182,6 @@ async function main() {
           { class: 'notice notice-danger' },
           h('div', { class: 'notice-title' }, icon('alert'), 'Patchouli に接続できません'),
           h('div', { class: 'notice-text' }, status.unregistered ? NOT_REGISTERED : sentence(status.error ?? '')),
-          status.unregistered && copy,
         ),
       )
     } else {

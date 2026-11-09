@@ -51,12 +51,6 @@ async function main() {
       connSub.textContent = plain(errorText(e))
     })
   })
-  const copyBtn = h('button', { type: 'button', class: 'btn' }, icon('copy', 14, { stroke: 2 }), 'コピー')
-  copyBtn.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(browser.runtime.id)
-    replace(copyBtn, icon('check', 14, { stroke: 2 }), 'コピーしました')
-    setTimeout(() => replace(copyBtn, icon('copy', 14, { stroke: 2 }), 'コピー'), 2000)
-  })
 
   // 既定の保存先
   const placeValue = h('span', { class: 'select-value' })
@@ -168,7 +162,6 @@ async function main() {
       section(
         '接続',
         row('Patchouli', connSub, h('span', { class: 'state' }, connDot, connLabel), openBtn),
-        row('拡張機能 ID', 'Patchouli の設定の「コネクタ」で登録する ID です', copyBtn),
       ),
       section(
         '既定の保存先',

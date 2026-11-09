@@ -4,6 +4,7 @@
  */
 import Defuddle, { createMarkdownContent } from 'defuddle/full'
 import { type Extracted, type MediaKind, imageToken } from '../lib/messages.ts'
+import { copyWithoutFurniture } from './furniture.ts'
 
 export interface Readable {
   title: string
@@ -25,8 +26,7 @@ const KINDS: Record<string, MediaKind> = { IMG: 'image', VIDEO: 'video', AUDIO: 
 /** Defuddle で本文を抜き出す。リーダー表示と Markdown の保存で共通に使う。 */
 export function readable(doc: Document): Readable {
   const url = doc.location.href
-  const copy = doc.cloneNode(true) as Document
-  const result = new Defuddle(copy, { url }).parse()
+  const result = new Defuddle(copyWithoutFurniture(doc), { url }).parse()
   const body = new DOMParser().parseFromString(result.content, 'text/html').body
   for (const el of body.querySelectorAll('[src]')) {
     const src = absolute(el.getAttribute('src') ?? '', url)
