@@ -17,6 +17,13 @@
   "engines": {
     "node": ">=22.18"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.15.0",
+      "onFail": "download"
+    }
+  },
   "dependencies": {
     "defuddle": "^0.19.6"
   }
