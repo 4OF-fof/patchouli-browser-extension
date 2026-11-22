@@ -9,6 +9,8 @@ export interface PlaceMenuOptions {
   disabledLabel?: (p: Place) => string | undefined
   /** cascade は下の階層を横に開く。drill は同じ場所で下の階層に切り替える（狭いポップアップ用） */
   mode: 'cascade' | 'drill'
+  /** メニューを置く場所。既定は body */
+  container?: ParentNode
   onPick: (p: Place) => void
   onClose?: () => void
 }
@@ -54,7 +56,8 @@ const rowsIn = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLButtonElemen
 /** 所属を選ぶメニューを開く。閉じる関数を返す。 */
 export function openPlaceMenu(o: PlaceMenuOptions): () => void {
   const layer = h('div', { class: 'menu-layer' })
-  document.body.append(layer)
+  const container = o.container ?? document.body
+  container.append(layer)
   const open: HTMLElement[] = []
   let closed = false
 

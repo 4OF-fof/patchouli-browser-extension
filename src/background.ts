@@ -8,6 +8,7 @@ import {
   type Request,
   type SaveItem,
   type TabRequest,
+  type Toast,
   errorText,
   imageToken,
 } from './lib/messages.ts'
@@ -22,6 +23,9 @@ const MAX_JOBS = 20
 interface Item {
   id: string
   name: string
+  project: string | null
+  group: string | null
+  tags: string[]
 }
 
 interface Page {
@@ -31,14 +35,29 @@ interface Page {
   title?: string
 }
 
-const toast = (p: object) => native.call('toast.show', p).catch(() => {})
+type Show = (t: Omit<Toast, 'key'>) => Promise<void>
+
+const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
+  id: it.id,
+  name: it.name,
+  place: { project: it.project, group: it.group },
+  tags: it.tags,
+})
 
 const jobs = new Map<string, () => Promise<boolean>>()
 let seq = 0
 
-function start(run: (key: string) => Promise<boolean>): Promise<boolean> {
+/** 保存を始めたタブにトーストを出しながら保存する。失敗したときに再試行できるよう、保存の手順を覚えておく。 */
+function start(tabId: number | undefined, run: (show: Show) => Promise<boolean>): Promise<boolean> {
   const key = `${Date.now().toString(36)}-${(seq++).toString(36)}`
-  const job = () => run(key)
+  const show: Show = (t) =>
+    tabId === undefined
+      ? Promise.resolve()
+      : askTab({ tabId, frameId: 0 }, { type: 'toast', toast: { key, ...t } }).then(
+          () => {},
+          () => {},
+        )
+  const job = () => run(show)
   jobs.set(key, job)
   for (const k of jobs.keys()) {
     if (jobs.size <= MAX_JOBS) break
@@ -46,11 +65,6 @@ function start(run: (key: string) => Promise<boolean>): Promise<boolean> {
   }
   return job()
 }
-
-native.onNotify('toast.retry', (p) => {
-  const key = (p as { key?: unknown } | null)?.key
-  if (typeof key === 'string') void jobs.get(key)?.()
-})
 
 native.onStatus((status) => {
   const msg: Broadcast = { type: 'status-changed', status }
@@ -118,32 +132,33 @@ async function importFile(src: string, page: Page, place: Place, tags: string[],
   })
 }
 
-async function saveLink(key: string, url: string, title: string | undefined, place: Place, tags: string[]) {
+async function saveLink(show: Show, url: string, title: string | undefined, place: Place, tags: string[]) {
   const name = title && title.length <= 100 ? safeName(title) : ''
   const label = name || hostOf(url) || url
-  await toast({ key, state: 'saving', kind: 'url', name: label })
+  await show({ state: 'saving', kind: 'url', name: label })
   try {
     const it = await native.call<Item>('items.addLink', { url, ...(name && { name }), ...placeParams(place), tags })
-    await toast({ key, state: 'saved', kind: 'url', id: it.id, name: it.name })
+    await show({ state: 'saved', kind: 'url', ...saved(it) })
     return true
   } catch (e) {
-    await toast({ key, state: 'failed', kind: 'url', name: label, error: errorText(e), retry: true })
+    await show({ state: 'failed', kind: 'url', name: label, error: errorText(e) })
     return false
   }
 }
 
 function saveItem(item: SaveItem, page: Page, place: Place, tags: string[]): Promise<boolean> {
-  if (item.kind === 'url') return start((key) => saveLink(key, item.url, item.title, place, tags))
-  return start(async (key) => {
+  if (item.kind === 'url') return start(page.tabId, (show) => saveLink(show, item.url, item.title, place, tags))
+  return start(page.tabId, async (show) => {
     const fallback = item.alt || page.title || item.kind
     const name = displayName(item.src, safeName(fallback) || item.kind)
-    await toast({ key, state: 'saving', kind: item.kind, name })
+    const thumb = item.kind === 'image' && /^https?:/i.test(item.src) ? item.src : undefined
+    await show({ state: 'saving', kind: item.kind, name, thumb })
     try {
       const it = await importFile(item.src, page, place, tags, fallback)
-      await toast({ key, state: 'saved', kind: item.kind, id: it.id, name: it.name })
+      await show({ state: 'saved', kind: item.kind, thumb, ...saved(it) })
       return true
     } catch (e) {
-      await toast({ key, state: 'failed', kind: item.kind, name, error: errorText(e), retry: true })
+      await show({ state: 'failed', kind: item.kind, name, thumb, error: errorText(e) })
       return false
     }
   })
@@ -152,10 +167,10 @@ function saveItem(item: SaveItem, page: Page, place: Place, tags: string[]): Pro
 const escapeAlt = (s: string) => s.replace(/[[\]\\]/g, '\\$&')
 
 function clipMarkdown(tab: browser.tabs.Tab, place: Place, tags: string[]): Promise<boolean> {
-  return start(async (key) => {
+  return start(tab.id, async (show) => {
     const page: Page = { tabId: tab.id, frameId: 0, url: tab.url, title: tab.title }
     const name = safeName(tab.title ?? '') || hostOf(tab.url) || 'ノート'
-    await toast({ key, state: 'saving', kind: 'note', name })
+    await show({ state: 'saving', kind: 'note', name })
     try {
       const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
         throw new Error('このページの本文は抽出できません')
@@ -168,7 +183,7 @@ function clipMarkdown(tab: browser.tabs.Tab, place: Place, tags: string[]): Prom
       for (const [i, m] of got.media.entries()) {
         let embed = m.html
         if (modes[m.kind] === 'download') {
-          await toast({ key, state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
+          await show({ state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
           try {
             const it = await importFile(m.src, page, place, [], m.alt || name)
             attached.push(it.id)
@@ -186,10 +201,10 @@ function clipMarkdown(tab: browser.tabs.Tab, place: Place, tags: string[]): Prom
         ...placeParams(place),
         tags,
       })
-      await toast({ key, state: 'saved', kind: 'note', id: note.id, name: note.name, attached })
+      await show({ state: 'saved', kind: 'note', ...saved(note), attached })
       return true
     } catch (e) {
-      await toast({ key, state: 'failed', kind: 'note', name, error: errorText(e), retry: true })
+      await show({ state: 'failed', kind: 'note', name, error: errorText(e) })
       return false
     }
   })
@@ -233,7 +248,7 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'clip': {
       const tab = await browser.tabs.get(msg.tabId)
       if (msg.mode === 'url') {
-        if (tab.url) void start((key) => saveLink(key, tab.url ?? '', tab.title, msg.place, msg.tags))
+        if (tab.url) void start(tab.id, (show) => saveLink(show, tab.url ?? '', tab.title, msg.place, msg.tags))
       } else {
         void clipMarkdown(tab, msg.place, msg.tags)
       }
@@ -254,6 +269,15 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
       return null
     case 'open-app':
       await native.call('app.show', msg.id ? { id: msg.id } : {})
+      return null
+    case 'retry':
+      void jobs.get(msg.key)?.()
+      return null
+    case 'move':
+      for (const id of msg.ids) await native.call('items.move', { id, ...placeParams(msg.place) })
+      return null
+    case 'tag':
+      await native.call('items.update', { id: msg.id, [msg.on ? 'addTags' : 'removeTags']: [msg.tag] })
       return null
   }
 }

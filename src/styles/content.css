@@ -305,3 +305,213 @@
   padding: 6px 12px;
   border: 1px solid var(--line-2);
 }
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink);
+  font-family: var(--f-sans);
+  font-size: var(--fs-list);
+  line-height: 1.6;
+  text-align: left;
+}
+.toast {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--float);
+  box-shadow: var(--shadow-float);
+  animation: toast-in 0.12s ease-out;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.toast-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px 10px 10px;
+}
+.toast-visual {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--muted);
+}
+.toast-visual img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.5;
+}
+.toast-name,
+.toast-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.toast-name {
+  font-weight: 600;
+}
+.toast-sub {
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.toast-sub.danger {
+  color: var(--danger);
+}
+.toast-spin {
+  margin: 0 8px;
+  color: var(--accent);
+}
+.toast-act {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.toast-act.danger {
+  color: var(--danger);
+}
+.toast-act[aria-pressed='true'] {
+  background: var(--accent-soft);
+}
+.toast-x {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+.toast-act:hover,
+.toast-x:hover {
+  background: var(--overlay-hover);
+}
+.toast-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line-2);
+}
+.toast-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.toast-row .tags {
+  flex: 1;
+}
+.toast-k {
+  width: 56px;
+  flex: none;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.toast-k-top {
+  align-self: flex-start;
+  line-height: 24px;
+}
+.toast-place {
+  flex: 1;
+  min-width: 0;
+}
+.toast-place .select-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+/* トーストは画面の下に付くので、タグの候補は上に開く */
+.toast .tags-pop {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.toast-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.toast-done {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.toast-done:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.toast-bar {
+  height: 2px;
+  overflow: hidden;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--line-2);
+}
+.toast-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+.toast-fill.unknown {
+  width: 30%;
+  animation: toast-slide 1.2s ease-in-out infinite;
+}
+.toast-count {
+  height: 100%;
+  background: var(--muted);
+  animation: toast-count linear forwards;
+}
+.toast:hover .toast-count,
+.toast:focus-within .toast-count,
+.toast[data-paused] .toast-count {
+  animation-play-state: paused;
+}
+@keyframes toast-slide {
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 340%;
+  }
+}
+@keyframes toast-count {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast-fill.unknown {
+    animation: none;
+  }
+}

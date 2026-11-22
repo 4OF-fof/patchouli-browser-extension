@@ -28,6 +28,9 @@ export type Request =
   | { type: 'save'; item: SaveItem; target?: Place }
   | { type: 'open-app'; id?: string }
   | { type: 'reader'; tabId: number }
+  | { type: 'retry'; key: string }
+  | { type: 'move'; ids: string[]; place: Place }
+  | { type: 'tag'; id: string; tag: string; on: boolean }
 
 export interface Responses {
   status: Status
@@ -37,10 +40,39 @@ export interface Responses {
   save: boolean
   'open-app': null
   reader: null
+  retry: null
+  move: null
+  tag: null
 }
 
 /** バックグラウンドから、ページへ送るもの。 */
-export type TabRequest = { type: 'fetch'; url: string; limit: number } | { type: 'extract' } | { type: 'reader' }
+export type TabRequest =
+  | { type: 'fetch'; url: string; limit: number }
+  | { type: 'extract' }
+  | { type: 'reader' }
+  | { type: 'toast'; toast: Toast }
+
+export type ToastKind = 'image' | 'audio' | 'video' | 'url' | 'note'
+
+/** 保存の進み具合と結果。同じ key のものは置き換える。 */
+export interface Toast {
+  key: string
+  state: 'saving' | 'saved' | 'failed'
+  kind: ToastKind
+  name: string
+  /** 保存した画像の URL */
+  thumb?: string
+  /** 保存した素材かノートと、その保存先とタグ */
+  id?: string
+  place?: Place
+  tags?: string[]
+  /** 一緒に保存した素材。保存先を変えると、一緒に移動する */
+  attached?: string[]
+  /** 取り込み終えたファイルの件数と、取り込む件数 */
+  done?: number
+  total?: number
+  error?: string
+}
 
 export type Fetched = { data: string; mime: string } | { tooLarge: true } | { error: string }
 

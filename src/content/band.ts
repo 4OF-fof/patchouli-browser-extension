@@ -6,7 +6,7 @@ import { isOurs, root } from './root.ts'
 
 type Kind = 'image' | 'url'
 
-/** ドロップしてから帯を閉じるまで。保存の進み具合は Patchouli のトーストが引き継ぐ。 */
+/** ドロップしてから帯を閉じるまで。保存の進み具合はトーストが引き継ぐ。 */
 const SAVING_FOR = 900
 
 const kindOf = (item: SaveItem): Kind => (item.kind === 'url' ? 'url' : 'image')

@@ -1,6 +1,7 @@
 import { addStyle } from '../lib/dom.ts'
 import contentCss from '../styles/content.css'
 import tokensCss from '../styles/tokens.css'
+import uiCss from '../styles/ui.css'
 
 let shadow: ShadowRoot | undefined
 let host: HTMLElement | undefined
@@ -11,7 +12,7 @@ export function root(): ShadowRoot {
   host = document.createElement('patchouli-clipper')
   host.setAttribute('style', 'all: initial; position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483647;')
   shadow = host.attachShadow({ mode: 'closed' })
-  addStyle(shadow, tokensCss, contentCss)
+  addStyle(shadow, tokensCss, uiCss, contentCss)
   document.documentElement.append(host)
   return shadow
 }

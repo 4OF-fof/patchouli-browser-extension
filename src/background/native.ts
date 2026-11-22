@@ -22,8 +22,6 @@ interface RpcMessage {
   id?: number | null
   result?: unknown
   error?: { message?: string }
-  method?: string
-  params?: unknown
 }
 
 /** ホストはあるが、hello を断られた。ほかのホストは試さない。 */
@@ -35,16 +33,11 @@ let opening: Promise<void> | undefined
 let next = 1
 const pending = new Map<number, Pending>()
 const statusListeners = new Set<(s: Status) => void>()
-const notifyListeners = new Map<string, (params: unknown) => void>()
 
 export const current = () => status
 
 export function onStatus(fn: (s: Status) => void) {
   statusListeners.add(fn)
-}
-
-export function onNotify(method: string, fn: (params: unknown) => void) {
-  notifyListeners.set(method, fn)
 }
 
 function setStatus(s: Status) {
@@ -66,15 +59,12 @@ function send(p: Port, method: string, params: unknown): Promise<unknown> {
 }
 
 function receive(msg: RpcMessage) {
-  if (typeof msg.id === 'number') {
-    const p = pending.get(msg.id)
-    if (!p) return
-    pending.delete(msg.id)
-    if (msg.error) p.reject(new Error(msg.error.message ?? 'Patchouli でエラーが発生しました'))
-    else p.resolve(msg.result)
-    return
-  }
-  if (msg.method) notifyListeners.get(msg.method)?.(msg.params)
+  if (typeof msg.id !== 'number') return
+  const p = pending.get(msg.id)
+  if (!p) return
+  pending.delete(msg.id)
+  if (msg.error) p.reject(new Error(msg.error.message ?? 'Patchouli でエラーが発生しました'))
+  else p.resolve(msg.result)
 }
 
 function dropped(p: Port, message: string) {

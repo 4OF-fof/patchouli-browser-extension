@@ -2,6 +2,7 @@ import { extract } from './clip/extract.ts'
 import { setupBand } from './content/band.ts'
 import { setupMedia } from './content/media.ts'
 import { toggleReader } from './content/reader.ts'
+import { showToast } from './content/toast.ts'
 import { fetchData } from './lib/fetch.ts'
 import type { TabRequest } from './lib/messages.ts'
 import { DEFAULTS, type Settings, load, watch } from './lib/settings.ts'
@@ -26,6 +27,10 @@ if (!flag.__patchouliClipper) {
     if (m?.type === 'extract') return Promise.resolve(extract(document))
     if (m?.type === 'reader') {
       toggleReader()
+      return Promise.resolve(null)
+    }
+    if (m?.type === 'toast') {
+      showToast(m.toast)
       return Promise.resolve(null)
     }
     return undefined
