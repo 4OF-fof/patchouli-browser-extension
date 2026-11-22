@@ -4,7 +4,7 @@ import type { Status } from '../lib/messages.ts'
 
 const HELLO = {
   name: 'Web クリッパー（Firefox）',
-  permissions: ['library', 'assets', 'notes', 'edit', 'window'],
+  permissions: ['read.metadata', 'create.asset', 'create.note', 'write.metadata', 'app.window'],
 }
 
 /** hello の応答がこれより遅いときは、Patchouli で接続の許可を待っているとみなす。 */
