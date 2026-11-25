@@ -1,7 +1,7 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
-import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
-import { openPlaceMenu } from './lib/menu.ts'
-import { type Places, describe, placeName, samePlace } from './lib/places.ts'
+import { type Broadcast, type LibraryChoice, type Status, ask, errorText } from './lib/messages.ts'
+import { openChoiceMenu, openPlaceMenu } from './lib/menu.ts'
+import { type Places, ROOT, describe, placeName, samePlace } from './lib/places.ts'
 import { MAX_TARGETS, type Settings, type Target, load, save, watch } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
@@ -35,6 +35,8 @@ async function main() {
   let lib: Places | undefined
   let status: Status = { state: 'connecting' }
   let library: string | null = null
+  /** つながっているが、保存先のライブラリを使えない理由 */
+  let libraryError: string | undefined
 
   const update = async (patch: Partial<Settings>) => {
     settings = await save(patch)
@@ -49,6 +51,38 @@ async function main() {
   openBtn.addEventListener('click', () => {
     ask({ type: 'open-app' }).catch((e) => {
       connSub.textContent = plain(errorText(e))
+    })
+  })
+
+  // 保存先のライブラリ。所属と帯の保存先はライブラリごとのものなので、変えたら空にする
+  const libraryValue = h('span', { class: 'select-value' })
+  const libraryBtn = h(
+    'button',
+    { type: 'button', class: 'select row-control', 'aria-labelledby': 'library', 'aria-haspopup': 'menu' },
+    libraryValue,
+    icon('chevronDown', 14, { stroke: 2 }),
+  )
+  libraryBtn.addEventListener('click', async () => {
+    let choices: LibraryChoice[]
+    try {
+      choices = await ask({ type: 'libraries' })
+    } catch (e) {
+      libraryError = plain(errorText(e))
+      renderStatus()
+      return
+    }
+    openChoiceMenu({
+      anchor: libraryBtn,
+      choices: choices.map((l) => ({ value: l.id, label: l.name, badge: l.current ? '開いています' : undefined })),
+      current: settings.library,
+      empty: '指定できるライブラリがありません',
+      onPick: (id) => {
+        if (id === settings.library) return
+        const name = choices.find((l) => l.id === id)?.name ?? ''
+        lib = undefined
+        libraryError = undefined
+        void update({ library: id, libraryLabel: name, place: ROOT, placeLabel: '所属なし', targets: [] })
+      },
     })
   })
 
@@ -162,6 +196,11 @@ async function main() {
       section(
         '接続',
         row('Patchouli', connSub, h('span', { class: 'state' }, connDot, connLabel), openBtn),
+        row(
+          h('span', { class: 'row-label', id: 'library' }, 'ライブラリ'),
+          '保存先のライブラリです。Patchouli で開いているときだけ保存できます',
+          libraryBtn,
+        ),
       ),
       section(
         '既定の保存先',
@@ -292,9 +331,11 @@ async function main() {
     openBtn.disabled = s === 'offline' && !!status.unregistered
     connSub.textContent =
       s === 'connected'
-        ? library
-          ? `ライブラリ「${library}」に接続しています`
-          : '接続しています'
+        ? libraryError
+          ? libraryError
+          : library
+            ? `ライブラリ「${library}」に接続しています`
+            : '接続しています'
         : s === 'waiting'
           ? plain(WAITING_HINT)
           : s === 'offline'
@@ -303,6 +344,7 @@ async function main() {
   }
 
   function render() {
+    libraryValue.textContent = settings.libraryLabel || '未選択'
     placeValue.textContent = placeName(lib, settings.place) || settings.placeLabel
     placeBtn.disabled = !lib
     tags.set(settings.tags)
@@ -319,9 +361,11 @@ async function main() {
   }
 
   const refresh = async () => {
+    const info = await ask({ type: 'library' }).catch(() => undefined)
+    library = info?.name ?? null
+    libraryError = info?.error && plain(info.error)
     try {
-      lib = await ask({ type: 'places' })
-      library = (await ask({ type: 'library' })).name
+      lib = info && !info.error ? await ask({ type: 'places' }) : undefined
     } catch {
       // 接続の状態として表示する
     }

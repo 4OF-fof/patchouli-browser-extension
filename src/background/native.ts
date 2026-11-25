@@ -1,4 +1,5 @@
 import type { Status } from '../lib/messages.ts'
+import { load as loadSettings } from '../lib/settings.ts'
 
 /** Patchouli の CLI（Native Messaging のホスト）を通して、アプリと JSON-RPC でやり取りする。 */
 
@@ -6,6 +7,11 @@ const HELLO = {
   name: 'Web クリッパー（Firefox）',
   permissions: ['read.metadata', 'create.asset', 'create.note', 'write.metadata', 'app.window'],
 }
+
+/** 保存先のライブラリを選んでいなくても使える操作。 */
+const WITHOUT_LIBRARY = new Set(['libraries.list', 'app.show'])
+
+export const CHOOSE_LIBRARY = 'Web クリッパーの設定で、保存先のライブラリを選んでください'
 
 /** hello の応答がこれより遅いときは、Patchouli で接続の許可を待っているとみなす。 */
 const WAITING_AFTER = 1500
@@ -28,6 +34,8 @@ interface RpcMessage {
 class Refused extends Error {}
 
 let port: Port | undefined
+/** いまの接続の hello で指定したライブラリ。 */
+let library = ''
 let status: Status = { state: 'offline' }
 let opening: Promise<void> | undefined
 let next = 1
@@ -75,7 +83,7 @@ function dropped(p: Port, message: string) {
   }
 }
 
-function tryHost(host: string): Promise<void> {
+function tryHost(host: string, lib: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const p = browser.runtime.connectNative(host)
     let settled = false
@@ -99,10 +107,11 @@ function tryHost(host: string): Promise<void> {
         reject(new Error(message))
       }
     })
-    send(p, 'hello', HELLO).then(
+    send(p, 'hello', lib ? { ...HELLO, library: lib } : HELLO).then(
       () => {
         settle()
         port = p
+        library = lib
         setStatus({ state: 'connected' })
         resolve()
       },
@@ -121,10 +130,11 @@ export function open(): Promise<void> {
   if (port && status.state === 'connected') return Promise.resolve()
   opening ??= (async () => {
     setStatus({ state: 'connecting' })
+    const lib = (await loadSettings()).library
     let last = ''
     for (const host of __HOSTS__) {
       try {
-        await tryHost(host)
+        await tryHost(host, lib)
         return
       } catch (e) {
         last = e instanceof Error ? e.message : String(e)
@@ -145,5 +155,16 @@ export function open(): Promise<void> {
 export async function call<T = unknown>(method: string, params: object = {}): Promise<T> {
   await open()
   if (!port) throw new Error('Patchouli に接続できません')
+  if (!library && !WITHOUT_LIBRARY.has(method)) throw new Error(CHOOSE_LIBRARY)
   return (await send(port, method, params)) as T
+}
+
+/** 保存先のライブラリを変えたとき。新しいライブラリを指定してつなぎ直す。 */
+export function reconnect() {
+  const p = port
+  if (!p) return
+  port = undefined
+  dropped(p, '保存先のライブラリを変更したため、接続し直しました')
+  p.disconnect()
+  open().catch(() => {})
 }

@@ -12,6 +12,16 @@ export interface Status {
 
 export interface LibraryInfo {
   name: string | null
+  /** 保存先のライブラリを使えない理由 */
+  error?: string
+}
+
+/** Patchouli で指定できるライブラリ。 */
+export interface LibraryChoice {
+  id: string
+  name: string
+  /** Patchouli で開いているか */
+  current: boolean
 }
 
 /** ページから保存するもの。 */
@@ -24,6 +34,7 @@ export type Request =
   | { type: 'status' }
   | { type: 'places' }
   | { type: 'library' }
+  | { type: 'libraries' }
   | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place; tags: string[] }
   | { type: 'save'; item: SaveItem; target?: Place }
   | { type: 'open-app'; id?: string }
@@ -36,6 +47,7 @@ export interface Responses {
   status: Status
   places: Places
   library: LibraryInfo
+  libraries: LibraryChoice[]
   clip: null
   save: boolean
   'open-app': null

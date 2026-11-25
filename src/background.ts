@@ -13,7 +13,7 @@ import {
   imageToken,
 } from './lib/messages.ts'
 import { type Group, type Place, type Places, type Project, describe, exists, placeName, placeParams } from './lib/places.ts'
-import { load as loadSettings, save as saveSettings } from './lib/settings.ts'
+import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
 /** data: と blob: のファイルをページで取得するときの上限。 */
 const BROWSER_LIMIT = 64 * 1024 * 1024
@@ -69,6 +69,16 @@ function start(tabId: number | undefined, run: (show: Show) => Promise<boolean>)
 native.onStatus((status) => {
   const msg: Broadcast = { type: 'status-changed', status }
   browser.runtime.sendMessage(msg).catch(() => {})
+})
+
+let chosenLibrary: string | undefined
+void loadSettings().then((s) => {
+  chosenLibrary ??= s.library
+})
+watchSettings((s) => {
+  if (chosenLibrary === s.library) return
+  chosenLibrary = s.library
+  native.reconnect()
 })
 
 const hostOf = (url: string | undefined) => {
@@ -242,9 +252,15 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'places':
       return places()
     case 'library': {
-      const info = await native.call<{ name?: string | null }>('library.info')
-      return { name: info.name ?? null }
+      try {
+        const info = await native.call<{ name?: string | null }>('library.info')
+        return { name: info.name ?? null }
+      } catch (e) {
+        return { name: null, error: errorText(e) }
+      }
     }
+    case 'libraries':
+      return native.call('libraries.list')
     case 'clip': {
       const tab = await browser.tabs.get(msg.tabId)
       if (msg.mode === 'url') {

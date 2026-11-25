@@ -53,6 +53,68 @@ function placeAt(menu: HTMLElement, x: number, y: number) {
 
 const rowsIn = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLButtonElement>(':scope > .menu-row')]
 
+export interface ChoiceMenuOptions {
+  anchor: HTMLElement
+  choices: { value: string; label: string; badge?: string }[]
+  current?: string
+  /** 選べるものがないときに出す文 */
+  empty: string
+  onPick: (value: string) => void
+}
+
+/** 1 段だけのメニューを開く。閉じる関数を返す。 */
+export function openChoiceMenu(o: ChoiceMenuOptions): () => void {
+  const layer = h('div', { class: 'menu-layer' })
+  document.body.append(layer)
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    layer.remove()
+    removeEventListener('blur', close)
+    o.anchor.focus()
+  }
+  layer.addEventListener('pointerdown', (e) => {
+    if (e.target === layer) close()
+  })
+  addEventListener('blur', close)
+
+  const menu = h('div', { class: 'menu', role: 'menu' })
+  for (const c of o.choices) {
+    const row = h(
+      'button',
+      { type: 'button', class: 'menu-row', role: 'menuitem' },
+      h('span', { class: 'menu-label' }, c.label),
+      c.badge ? h('span', { class: 'menu-badge' }, c.badge) : null,
+      c.value === o.current ? icon('check', 14, { class: 'menu-check', stroke: 2 }) : null,
+    )
+    row.addEventListener('click', () => {
+      close()
+      o.onPick(c.value)
+    })
+    menu.append(row)
+  }
+  if (!o.choices.length) menu.append(h('div', { class: 'menu-row', 'aria-disabled': 'true' }, o.empty))
+  layer.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const rows = rowsIn(menu)
+    const at = rows.indexOf(e.target as HTMLButtonElement)
+    const next = e.key === 'ArrowDown' ? at + 1 : at - 1
+    rows[(next + rows.length) % rows.length]?.focus()
+  })
+  layer.append(menu)
+  const a = o.anchor.getBoundingClientRect()
+  placeAt(menu, a.left, a.bottom + GAP)
+  rowsIn(menu)[0]?.focus()
+  return close
+}
+
 /** 所属を選ぶメニューを開く。閉じる関数を返す。 */
 export function openPlaceMenu(o: PlaceMenuOptions): () => void {
   const layer = h('div', { class: 'menu-layer' })

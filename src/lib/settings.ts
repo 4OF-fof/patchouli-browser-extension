@@ -9,6 +9,10 @@ export interface Target extends Place {
 }
 
 export interface Settings {
+  /** 保存先のライブラリの ID。空なら未選択 */
+  library: string
+  /** library の表示名。Patchouli につながる前にも表示できるよう覚えておく */
+  libraryLabel: string
   place: Place
   /** place の表示名。Patchouli につながる前にも表示できるよう覚えておく */
   placeLabel: string
@@ -25,6 +29,8 @@ export interface Settings {
 export const MAX_TARGETS = 8
 
 export const DEFAULTS: Settings = {
+  library: '',
+  libraryLabel: '',
   place: ROOT,
   placeLabel: '所属なし',
   tags: [],
