@@ -12,7 +12,7 @@ import {
   errorText,
   imageToken,
 } from './lib/messages.ts'
-import { type Group, type Place, type Places, type Project, describe, exists, placeName, placeParams } from './lib/places.ts'
+import { type Group, type Place, type Places, type Project, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
 /** data: と blob: のファイルをページで取得するときの上限。 */
@@ -23,8 +23,8 @@ const MAX_JOBS = 20
 interface Item {
   id: string
   name: string
-  project: string | null
-  group: string | null
+  project: Ref | null
+  group: Ref | null
   tags: string[]
 }
 
@@ -40,7 +40,7 @@ type Show = (t: Omit<Toast, 'key'>) => Promise<void>
 const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
   id: it.id,
   name: it.name,
-  place: { project: it.project, group: it.group },
+  place: { project: it.project?.id ?? null, group: it.group?.id ?? null },
   tags: it.tags,
 })
 

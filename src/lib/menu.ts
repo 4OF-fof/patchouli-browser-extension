@@ -28,7 +28,7 @@ const EDGE = 8
 function rowsOf(lib: Places, parent?: Place): Row[] {
   const groups = (p: Place): Row[] =>
     groupsIn(lib, p).map((g) => {
-      const place = { project: g.project, group: g.id }
+      const place = { project: g.project?.id ?? null, group: g.id }
       return { place, label: g.name, icon: 'group', sub: groupsIn(lib, place).length > 0 }
     })
   if (parent) return groups(parent)
@@ -36,7 +36,7 @@ function rowsOf(lib: Places, parent?: Place): Row[] {
     { place: ROOT, label: '所属なし', icon: 'none', sub: false },
     ...groups(ROOT),
     ...lib.projects.map((x): Row => {
-      const place = { project: x.name, group: null }
+      const place = { project: x.id, group: null }
       return { place, label: x.name, icon: 'project', sub: groupsIn(lib, place).length > 0 }
     }),
   ]

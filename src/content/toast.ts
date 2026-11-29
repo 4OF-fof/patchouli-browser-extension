@@ -190,7 +190,9 @@ function render(c: Card) {
   c.edit = undefined
   c.el.removeAttribute('data-paused')
   replace(c.el, c.head, bar(t, () => close(c)))
-  if (t.state === 'saved' && t.place?.group && !lib) void loadPlaces().then(() => setSub(c))
+  // 保存先の名前を所属の一覧から引けなければ読み直す。一覧を読んだあとに作られた所属もある
+  if (t.state === 'saved' && t.place && !samePlace(t.place, ROOT) && !placeName(lib, t.place))
+    void loadPlaces(!!lib).then(() => setSub(c))
 }
 
 /** 保存の進み具合と結果を、ページの右下に出す。保存先とタグは、その場で変えられる。 */
