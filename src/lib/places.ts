@@ -14,7 +14,7 @@ export interface Ref {
 export interface Folder {
   id: string
   name: string
-  /** 印のないフォルダは null、プロジェクトは project、拡張フォルダは <プラグイン ID>/<名前> */
+  /** 印のないフォルダは null、拡張フォルダは <プラグイン ID>/<名前> */
   type: string | null
   /** 親のフォルダの ID。ライブラリの直下なら null */
   parent: string | null
@@ -30,13 +30,13 @@ export const ROOT: Place = { folder: null }
 
 export const samePlace = (a: Place, b: Place) => (a.folder ?? null) === (b.folder ?? null)
 
-const isProject = (f: Folder) => f.type === 'project'
+const isExtension = (f: Folder) => f.type !== null
 
 /** 直下のフォルダ。印のないフォルダを先に、それぞれ名前の順に並べる。 */
 export function foldersIn(lib: Places, parent: string | null): Folder[] {
   return lib.folders
     .filter((f) => f.parent === parent)
-    .toSorted((a, b) => Number(isProject(a)) - Number(isProject(b)) || a.name.localeCompare(b.name))
+    .toSorted((a, b) => Number(isExtension(a)) - Number(isExtension(b)) || a.name.localeCompare(b.name))
 }
 
 function folderPath(lib: Places, id: string): Folder[] {
@@ -63,7 +63,7 @@ export function placeName(lib: Places | undefined, p: Place): string {
 
 export type PlaceIcon = 'project' | 'folder' | 'none'
 
-export const iconOf = (f: Folder): PlaceIcon => (isProject(f) ? 'project' : 'folder')
+export const iconOf = (f: Folder): PlaceIcon => (isExtension(f) ? 'project' : 'folder')
 
 /** 保存先のアイコン。フォルダの一覧がまだ届いていなければ、印のないフォルダのものにする。 */
 export function iconOfPlace(lib: Places | undefined, p: Place): PlaceIcon {
@@ -77,7 +77,7 @@ export function describe(lib: Places, p: Place): { name: string; sub: string; ic
   if (!p.folder) return { name: 'フォルダなし', sub: '', icon: 'none' }
   const f = lib.folders.find((x) => x.id === p.folder)
   if (!f) return { name: 'フォルダ', sub: '', icon: 'folder' }
-  if (isProject(f)) return { name: f.name, sub: 'プロジェクト', icon: 'project' }
+  if (isExtension(f)) return { name: f.name, sub: '拡張フォルダ', icon: 'project' }
   const parent = f.parent ? lib.folders.find((x) => x.id === f.parent)?.name : undefined
   return { name: f.name, sub: parent ? `${parent} のフォルダ` : 'フォルダ', icon: 'folder' }
 }
