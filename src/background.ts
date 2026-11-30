@@ -12,7 +12,7 @@ import {
   errorText,
   imageToken,
 } from './lib/messages.ts'
-import { type Group, type Place, type Places, type Project, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
+import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams, placeable } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
 /** data: と blob: のファイルをページで取得するときの上限。 */
@@ -23,8 +23,7 @@ const MAX_JOBS = 20
 interface Item {
   id: string
   name: string
-  project: Ref | null
-  group: Ref | null
+  folder: Ref | null
   tags: string[]
 }
 
@@ -40,7 +39,7 @@ type Show = (t: Omit<Toast, 'key'>) => Promise<void>
 const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
   id: it.id,
   name: it.name,
-  place: { project: it.project?.id ?? null, group: it.group?.id ?? null },
+  place: { folder: it.folder?.id ?? null },
   tags: it.tags,
 })
 
@@ -235,11 +234,11 @@ async function refreshTargets(lib: Places) {
 }
 
 async function places(): Promise<Places> {
-  const [p, t] = await Promise.all([
-    native.call<{ projects: Project[]; groups: Group[] }>('projects.list'),
+  const [f, t] = await Promise.all([
+    native.call<{ folders: Folder[] }>('folders.list'),
     native.call<{ tag: string }[]>('tags.list'),
   ])
-  const lib: Places = { projects: p.projects, groups: p.groups, tags: t.map((x) => x.tag) }
+  const lib: Places = { folders: placeable(f.folders), tags: t.map((x) => x.tag) }
   void refreshTargets(lib)
   return lib
 }

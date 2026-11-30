@@ -54,7 +54,7 @@ async function main() {
     })
   })
 
-  // 保存先のライブラリ。所属と帯の保存先はライブラリごとのものなので、変えたら空にする
+  // 保存先のライブラリ。既定の保存先と帯の登録先はライブラリごとのものなので、変えたら空にする
   const libraryValue = h('span', { class: 'select-value' })
   const libraryBtn = h(
     'button',
@@ -81,7 +81,7 @@ async function main() {
         const name = choices.find((l) => l.id === id)?.name ?? ''
         lib = undefined
         libraryError = undefined
-        void update({ library: id, libraryLabel: name, place: ROOT, placeLabel: '所属なし', targets: [] })
+        void update({ library: id, libraryLabel: name, place: ROOT, placeLabel: 'フォルダなし', targets: [] })
       },
     })
   })
@@ -170,7 +170,7 @@ async function main() {
       disabledLabel: (p) => (settings.targets.some((t) => samePlace(t, p)) ? '登録済み' : undefined),
       onPick: (p) => {
         if (settings.targets.length >= MAX_TARGETS) return
-        const t: Target = { project: p.project, group: p.group, ...describe(current, p) }
+        const t: Target = { folder: p.folder, ...describe(current, p) }
         void update({ targets: [...settings.targets, t] })
       },
     })

@@ -32,7 +32,7 @@ export const DEFAULTS: Settings = {
   library: '',
   libraryLabel: '',
   place: ROOT,
-  placeLabel: '所属なし',
+  placeLabel: 'フォルダなし',
   tags: [],
   band: true,
   mediaButton: true,

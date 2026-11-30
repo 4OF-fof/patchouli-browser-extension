@@ -1,11 +1,11 @@
 import { h, icon } from './dom.ts'
-import { type Place, type PlaceIcon, type Places, ROOT, groupsIn, samePlace } from './places.ts'
+import { type Place, type PlaceIcon, type Places, ROOT, foldersIn, iconOf, samePlace } from './places.ts'
 
 export interface PlaceMenuOptions {
   lib: Places
   anchor: HTMLElement
   current?: Place
-  /** 選べない所属に添える文字。返したものは選べない */
+  /** 選べない保存先に添える文字。返したものは選べない */
   disabledLabel?: (p: Place) => string | undefined
   /** cascade は下の階層を横に開く。drill は同じ場所で下の階層に切り替える（狭いポップアップ用） */
   mode: 'cascade' | 'drill'
@@ -26,20 +26,10 @@ const GAP = 4
 const EDGE = 8
 
 function rowsOf(lib: Places, parent?: Place): Row[] {
-  const groups = (p: Place): Row[] =>
-    groupsIn(lib, p).map((g) => {
-      const place = { project: g.project?.id ?? null, group: g.id }
-      return { place, label: g.name, icon: 'group', sub: groupsIn(lib, place).length > 0 }
-    })
-  if (parent) return groups(parent)
-  return [
-    { place: ROOT, label: '所属なし', icon: 'none', sub: false },
-    ...groups(ROOT),
-    ...lib.projects.map((x): Row => {
-      const place = { project: x.id, group: null }
-      return { place, label: x.name, icon: 'project', sub: groupsIn(lib, place).length > 0 }
-    }),
-  ]
+  const rows = foldersIn(lib, parent?.folder ?? null).map(
+    (f): Row => ({ place: { folder: f.id }, label: f.name, icon: iconOf(f), sub: foldersIn(lib, f.id).length > 0 }),
+  )
+  return parent ? rows : [{ place: ROOT, label: 'フォルダなし', icon: 'none', sub: false }, ...rows]
 }
 
 function placeAt(menu: HTMLElement, x: number, y: number) {
@@ -115,7 +105,7 @@ export function openChoiceMenu(o: ChoiceMenuOptions): () => void {
   return close
 }
 
-/** 所属を選ぶメニューを開く。閉じる関数を返す。 */
+/** 保存先を選ぶメニューを開く。閉じる関数を返す。 */
 export function openPlaceMenu(o: PlaceMenuOptions): () => void {
   const layer = h('div', { class: 'menu-layer' })
   const container = o.container ?? document.body
@@ -241,7 +231,7 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
       }
       const more = h(
         'button',
-        { type: 'button', class: 'menu-more', 'aria-label': `「${r.label}」のグループを表示` },
+        { type: 'button', class: 'menu-more', 'aria-label': `「${r.label}」のサブフォルダを表示` },
         icon('chevronRight', 14, { stroke: 2 }),
       )
       more.addEventListener('click', () => drill([...stack, r]))

@@ -1,7 +1,7 @@
 import { type IconName, h, icon, replace } from '../lib/dom.ts'
 import { type Toast, type ToastKind, ask, errorText } from '../lib/messages.ts'
 import { openPlaceMenu } from '../lib/menu.ts'
-import { type Places, ROOT, placeName, samePlace } from '../lib/places.ts'
+import { type Places, ROOT, iconOfPlace, placeName, samePlace } from '../lib/places.ts'
 import { tagField } from '../lib/tags.ts'
 import { root } from './root.ts'
 
@@ -93,7 +93,7 @@ function editPanel(c: Card): HTMLElement {
   )
   const renderPlace = () => {
     const p = t.place ?? ROOT
-    replace(placeIcon, icon(p.group ? 'group' : p.project ? 'project' : 'none', 14, { stroke: 2 }))
+    replace(placeIcon, icon(iconOfPlace(lib, p), 14, { stroke: 2 }))
     placeValue.textContent = placeName(lib, p)
   }
   placeBtn.addEventListener('click', async () => {
@@ -190,7 +190,7 @@ function render(c: Card) {
   c.edit = undefined
   c.el.removeAttribute('data-paused')
   replace(c.el, c.head, bar(t, () => close(c)))
-  // 保存先の名前を所属の一覧から引けなければ読み直す。一覧を読んだあとに作られた所属もある
+  // 保存先の名前をフォルダの一覧から引けなければ読み直す。一覧を読んだあとに作られたフォルダもある
   if (t.state === 'saved' && t.place && !samePlace(t.place, ROOT) && !placeName(lib, t.place))
     void loadPlaces(!!lib).then(() => setSub(c))
 }

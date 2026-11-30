@@ -1,7 +1,7 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
 import { openPlaceMenu } from './lib/menu.ts'
-import { type Place, type Places, placeName } from './lib/places.ts'
+import { type Place, type Places, iconOfPlace, placeName } from './lib/places.ts'
 import { load as loadSettings } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
@@ -68,7 +68,7 @@ async function main() {
     })
   })
   const renderPlace = () => {
-    replace(placeIcon, icon(place.group ? 'group' : place.project ? 'project' : 'none', 14, { stroke: 2 }))
+    replace(placeIcon, icon(iconOfPlace(lib, place), 14, { stroke: 2 }))
     placeValue.textContent = placeName(lib, place) || settings.placeLabel
     placeBtn.disabled = !lib
   }

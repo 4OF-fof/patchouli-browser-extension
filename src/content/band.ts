@@ -119,7 +119,7 @@ export function setupBand(get: () => Settings) {
         icon('spinner', target ? 20 : 24, { stroke: 1.5 }),
         h('div', { class: 'zone-name' }, '保存しています'),
       )
-      const place: Place | undefined = target ? { project: target.project, group: target.group } : undefined
+      const place: Place | undefined = target ? { folder: target.folder } : undefined
       const req: Request = { type: 'save', item, target: place }
       browser.runtime.sendMessage(req).catch(() => {})
       clearTimeout(hideTimer)
