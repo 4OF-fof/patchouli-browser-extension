@@ -12,7 +12,7 @@ import {
   errorText,
   imageToken,
 } from './lib/messages.ts'
-import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams, placeable } from './lib/places.ts'
+import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
 /** data: と blob: のファイルをページで取得するときの上限。 */
@@ -238,7 +238,7 @@ async function places(): Promise<Places> {
     native.call<{ folders: Folder[] }>('folders.list'),
     native.call<{ tag: string }[]>('tags.list'),
   ])
-  const lib: Places = { folders: placeable(f.folders), tags: t.map((x) => x.tag) }
+  const lib: Places = { folders: f.folders, tags: t.map((x) => x.tag) }
   void refreshTargets(lib)
   return lib
 }

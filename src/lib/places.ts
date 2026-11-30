@@ -32,17 +32,6 @@ export const samePlace = (a: Place, b: Place) => (a.folder ?? null) === (b.folde
 
 const isProject = (f: Folder) => f.type === 'project'
 
-/** 保存先に選べるフォルダ。拡張フォルダは素材を置けるか分からないため、中のフォルダごと除く。 */
-export function placeable(all: Folder[]): Folder[] {
-  const byId = new Map(all.map((f) => [f.id, f]))
-  const ok = (f: Folder | undefined, depth = 0): boolean =>
-    !!f &&
-    depth <= all.length &&
-    (f.type === null || isProject(f)) &&
-    (f.parent === null || ok(byId.get(f.parent), depth + 1))
-  return all.filter((f) => ok(f))
-}
-
 /** 直下のフォルダ。印のないフォルダを先に、それぞれ名前の順に並べる。 */
 export function foldersIn(lib: Places, parent: string | null): Folder[] {
   return lib.folders
