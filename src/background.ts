@@ -196,7 +196,7 @@ function clipMarkdown(tab: browser.tabs.Tab, place: Place, tags: string[]): Prom
           try {
             const it = await importFile(m.src, page, place, [], m.alt || name)
             attached.push(it.id)
-            embed = `![[${it.name}]]`
+            embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
           } catch {
             embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
           }
