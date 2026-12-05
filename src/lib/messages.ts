@@ -102,8 +102,34 @@ export const imageToken = (i: number) => `PATCHOULIIMAGE${i}TOKEN`
 /** バックグラウンドから、ポップアップと設定に知らせるもの。 */
 export type Broadcast = { type: 'status-changed'; status: Status }
 
-export function ask<R extends Request>(req: R): Promise<Responses[R['type']]> {
-  return browser.runtime.sendMessage(req) as Promise<Responses[R['type']]>
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** answer の返事。Chrome は返事を JSON にして送り、リスナーが返した Promise の失敗も Error も届かないので、失敗は文字列で返す。 */
+type Reply = { value?: unknown } | { error: string }
+
+/** 届いたメッセージに handle の結果で答える。Chrome はリスナーが返した Promise を待たないので、sendResponse で返す。 */
+export function answer(
+  handle: (msg: unknown, sender: browser.runtime.MessageSender) => Promise<unknown> | undefined,
+) {
+  browser.runtime.onMessage.addListener((msg: unknown, sender, respond) => {
+    const p = handle(msg, sender)
+    if (!p) return
+    p.then(
+      (value) => respond({ value } satisfies Reply),
+      (e: unknown) => respond({ error: errorText(e) } satisfies Reply),
+    )
+    return true
+  })
 }
 
-export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+/** answer が返した返事から結果を取り出す。失敗の返事なら例外にする。 */
+export function received<T>(reply: unknown): T {
+  const r = reply as Reply | undefined
+  if (!r) throw new Error('応答がありません')
+  if ('error' in r) throw new Error(r.error)
+  return r.value as T
+}
+
+export async function ask<R extends Request>(req: R): Promise<Responses[R['type']]> {
+  return received(await browser.runtime.sendMessage(req))
+}

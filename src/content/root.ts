@@ -17,4 +17,10 @@ export function root(): ShadowRoot {
   return shadow
 }
 
+export function removeRoot() {
+  host?.remove()
+  host = undefined
+  shadow = undefined
+}
+
 export const isOurs = (el: Element) => el === host

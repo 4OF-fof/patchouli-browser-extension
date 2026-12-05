@@ -4,7 +4,7 @@ import { load as loadSettings } from '../lib/settings.ts'
 /** Patchouli の CLI（Native Messaging のホスト）を通して、アプリと JSON-RPC でやり取りする。 */
 
 const HELLO = {
-  name: 'Web クリッパー（Firefox）',
+  name: `Web クリッパー（${__BROWSER__ === 'chrome' ? 'Chrome' : 'Firefox'}）`,
   permissions: ['read.metadata', 'create.asset', 'create.note', 'write.metadata', 'app.window'],
 }
 
@@ -96,7 +96,8 @@ function tryHost(host: string, lib: string): Promise<void> {
     }
     p.onMessage.addListener((m: object) => receive(m as RpcMessage))
     p.onDisconnect.addListener(() => {
-      const message = p.error?.message ?? 'Patchouli との接続が切れました'
+      // Firefox は port.error に、Chrome は runtime.lastError に理由を入れる
+      const message = p.error?.message ?? browser.runtime.lastError?.message ?? 'Patchouli との接続が切れました'
       dropped(p, message)
       if (port === p) {
         port = undefined

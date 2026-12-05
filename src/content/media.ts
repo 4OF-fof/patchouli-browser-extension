@@ -1,5 +1,5 @@
 import { h, icon, replace } from '../lib/dom.ts'
-import type { Request } from '../lib/messages.ts'
+import { type Request, ask } from '../lib/messages.ts'
 import type { Settings } from '../lib/settings.ts'
 import { isOurs, root } from './root.ts'
 
@@ -21,7 +21,7 @@ const bigEnough = (el: HTMLMediaElement) => {
 }
 
 /** 音声・動画のプレーヤーにカーソルを合わせたとき、保存ボタンを出す。 */
-export function setupMedia(get: () => Settings) {
+export function setupMedia(get: () => Settings, signal: AbortSignal) {
   let btn: HTMLButtonElement | undefined
   let target: HTMLMediaElement | null = null
   let state: State = 'idle'
@@ -93,7 +93,7 @@ export function setupMedia(get: () => Settings) {
       state = 'saving'
       render()
       const req: Request = { type: 'save', item: { kind: video ? 'video' : 'audio', src: srcOf(el) } }
-      const ok = await browser.runtime.sendMessage(req).catch(() => false)
+      const ok = await ask(req).catch(() => false)
       if (target !== el) return
       state = ok ? 'saved' : 'idle'
       render()
@@ -136,11 +136,15 @@ export function setupMedia(get: () => Settings) {
       y = e.clientY
       frame ||= requestAnimationFrame(check)
     },
-    { capture: true, passive: true },
+    { capture: true, passive: true, signal },
   )
-  document.addEventListener('scroll', () => place(), { capture: true, passive: true })
-  addEventListener('resize', () => place())
-  document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement) hide()
-  })
+  document.addEventListener('scroll', () => place(), { capture: true, passive: true, signal })
+  addEventListener('resize', () => place(), { signal })
+  document.addEventListener(
+    'fullscreenchange',
+    () => {
+      if (document.fullscreenElement) hide()
+    },
+    { signal },
+  )
 }

@@ -1,5 +1,5 @@
 import { h, icon, replace } from '../lib/dom.ts'
-import type { Request, SaveItem } from '../lib/messages.ts'
+import { type Request, type SaveItem, ask } from '../lib/messages.ts'
 import type { Place } from '../lib/places.ts'
 import type { Settings, Target } from '../lib/settings.ts'
 import { isOurs, root } from './root.ts'
@@ -11,8 +11,11 @@ const SAVING_FOR = 900
 
 const kindOf = (item: SaveItem): Kind => (item.kind === 'url' ? 'url' : 'image')
 
+/** ページの画像のドラッグ。Firefox は独自の形式を、Chrome は画像のファイルを、リンクや HTML と一緒に渡す。 */
 const isImageDrag = (types: readonly string[]) =>
-  types.includes('application/x-moz-nativeimage') || types.includes('application/x-moz-file-promise-url')
+  types.includes('application/x-moz-nativeimage') ||
+  types.includes('application/x-moz-file-promise-url') ||
+  (types.includes('Files') && (types.includes('text/uri-list') || types.includes('text/html')))
 
 function fromElement(e: DragEvent): SaveItem | null {
   const el = e.composedPath().find((n): n is Element => n instanceof Element)
@@ -58,7 +61,7 @@ function dragKind(dt: DataTransfer | null): Kind | null {
 }
 
 /** 画像やリンクをドラッグしているあいだ、ページの右端に保存先の帯を出す。 */
-export function setupBand(get: () => Settings) {
+export function setupBand(get: () => Settings, signal: AbortSignal) {
   let band: HTMLElement | undefined
   let dragging: SaveItem | null = null
   let hideTimer: ReturnType<typeof setTimeout> | undefined
@@ -121,7 +124,7 @@ export function setupBand(get: () => Settings) {
       )
       const place: Place | undefined = target ? { folder: target.folder } : undefined
       const req: Request = { type: 'save', item, target: place }
-      browser.runtime.sendMessage(req).catch(() => {})
+      ask(req).catch(() => {})
       clearTimeout(hideTimer)
       hideTimer = setTimeout(hide, SAVING_FOR)
     })
@@ -148,7 +151,7 @@ export function setupBand(get: () => Settings) {
       dragging = fromElement(e)
       if (dragging) show(kindOf(dragging))
     },
-    true,
+    { capture: true, signal },
   )
   addEventListener(
     'dragend',
@@ -156,7 +159,7 @@ export function setupBand(get: () => Settings) {
       dragging = null
       if (!saving()) hide()
     },
-    true,
+    { capture: true, signal },
   )
   document.addEventListener(
     'dragenter',
@@ -165,7 +168,7 @@ export function setupBand(get: () => Settings) {
       const kind = dragging ? kindOf(dragging) : dragKind(e.dataTransfer)
       if (kind) show(kind)
     },
-    true,
+    { capture: true, signal },
   )
   document.addEventListener(
     'dragleave',
@@ -174,7 +177,7 @@ export function setupBand(get: () => Settings) {
       const out = e.clientX <= 0 || e.clientY <= 0 || e.clientX >= innerWidth || e.clientY >= innerHeight
       if (out) hide()
     },
-    true,
+    { capture: true, signal },
   )
   addEventListener(
     'drop',
@@ -183,6 +186,6 @@ export function setupBand(get: () => Settings) {
       dragging = null
       hide()
     },
-    true,
+    { capture: true, signal },
   )
 }

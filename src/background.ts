@@ -9,8 +9,10 @@ import {
   type SaveItem,
   type TabRequest,
   type Toast,
+  answer,
   errorText,
   imageToken,
+  received,
 } from './lib/messages.ts'
 import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
@@ -19,6 +21,7 @@ import { load as loadSettings, save as saveSettings, watch as watchSettings } fr
 const BROWSER_LIMIT = 64 * 1024 * 1024
 /** 再試行できるように覚えておく保存の件数。 */
 const MAX_JOBS = 20
+const JOBS = 'jobs'
 
 interface Item {
   id: string
@@ -34,6 +37,24 @@ interface Page {
   title?: string
 }
 
+interface ItemJob {
+  type: 'item'
+  item: SaveItem
+  page: Page
+  place: Place
+  tags: string[]
+}
+
+interface MarkdownJob {
+  type: 'markdown'
+  page: Page
+  place: Place
+  tags: string[]
+}
+
+/** 保存するものと保存先。Chrome は使っていないあいだバックグラウンドを止めて変数を捨てるので、再試行に使うものは storage.session に覚えておく。 */
+type Job = ItemJob | MarkdownJob
+
 type Show = (t: Omit<Toast, 'key'>) => Promise<void>
 
 const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
@@ -43,12 +64,27 @@ const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
   tags: it.tags,
 })
 
-const jobs = new Map<string, () => Promise<boolean>>()
-let seq = 0
+let remembering = Promise.resolve()
 
-/** 保存を始めたタブにトーストを出しながら保存する。失敗したときに再試行できるよう、保存の手順を覚えておく。 */
-function start(tabId: number | undefined, run: (show: Show) => Promise<boolean>): Promise<boolean> {
-  const key = `${Date.now().toString(36)}-${(seq++).toString(36)}`
+function remember(key: string, job: Job) {
+  remembering = remembering
+    .then(async () => {
+      const got = await browser.storage.session.get(JOBS)
+      const jobs: [string, Job][] = [...((got[JOBS] as [string, Job][] | undefined) ?? []), [key, job]]
+      await browser.storage.session.set({ [JOBS]: jobs.slice(-MAX_JOBS) })
+    })
+    .catch(() => {})
+}
+
+async function remembered(key: string): Promise<Job | undefined> {
+  await remembering
+  const got = await browser.storage.session.get(JOBS)
+  return (got[JOBS] as [string, Job][] | undefined)?.find(([k]) => k === key)?.[1]
+}
+
+/** 保存を始めたタブにトーストを出しながら保存する。 */
+function run(key: string, job: Job): Promise<boolean> {
+  const tabId = job.page.tabId
   const show: Show = (t) =>
     tabId === undefined
       ? Promise.resolve()
@@ -56,13 +92,13 @@ function start(tabId: number | undefined, run: (show: Show) => Promise<boolean>)
           () => {},
           () => {},
         )
-  const job = () => run(show)
-  jobs.set(key, job)
-  for (const k of jobs.keys()) {
-    if (jobs.size <= MAX_JOBS) break
-    jobs.delete(k)
-  }
-  return job()
+  return job.type === 'item' ? saveItem(show, job) : clipMarkdown(show, job)
+}
+
+function start(job: Job): Promise<boolean> {
+  const key = crypto.randomUUID()
+  remember(key, job)
+  return run(key, job)
 }
 
 native.onStatus((status) => {
@@ -92,13 +128,15 @@ async function askTab<T>(page: Page, msg: TabRequest): Promise<T> {
   const tabId = page.tabId
   if (tabId === undefined) throw new Error('ページが見つかりません')
   const frameId = page.frameId ?? 0
+  let reply: unknown
   try {
-    return (await browser.tabs.sendMessage(tabId, msg, { frameId })) as T
+    reply = await browser.tabs.sendMessage(tabId, msg, { frameId })
   } catch {
     // 拡張機能を入れる前から開いていたページには、まだ読み込まれていない
     await browser.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['content.js'] })
-    return (await browser.tabs.sendMessage(tabId, msg, { frameId })) as T
+    reply = await browser.tabs.sendMessage(tabId, msg, { frameId })
   }
+  return received<T>(reply)
 }
 
 /** 設定で許可したときだけ、ダウンロード先のサイトの Cookie を Patchouli にわたす。 */
@@ -155,68 +193,63 @@ async function saveLink(show: Show, url: string, title: string | undefined, plac
   }
 }
 
-function saveItem(item: SaveItem, page: Page, place: Place, tags: string[]): Promise<boolean> {
-  if (item.kind === 'url') return start(page.tabId, (show) => saveLink(show, item.url, item.title, place, tags))
-  return start(page.tabId, async (show) => {
-    const fallback = item.alt || page.title || item.kind
-    const name = displayName(item.src, safeName(fallback) || item.kind)
-    const thumb = item.kind === 'image' && /^https?:/i.test(item.src) ? item.src : undefined
-    await show({ state: 'saving', kind: item.kind, name, thumb })
-    try {
-      const it = await importFile(item.src, page, place, tags, fallback)
-      await show({ state: 'saved', kind: item.kind, thumb, ...saved(it) })
-      return true
-    } catch (e) {
-      await show({ state: 'failed', kind: item.kind, name, thumb, error: errorText(e) })
-      return false
-    }
-  })
+async function saveItem(show: Show, { item, page, place, tags }: ItemJob): Promise<boolean> {
+  if (item.kind === 'url') return saveLink(show, item.url, item.title, place, tags)
+  const fallback = item.alt || page.title || item.kind
+  const name = displayName(item.src, safeName(fallback) || item.kind)
+  const thumb = item.kind === 'image' && /^https?:/i.test(item.src) ? item.src : undefined
+  await show({ state: 'saving', kind: item.kind, name, thumb })
+  try {
+    const it = await importFile(item.src, page, place, tags, fallback)
+    await show({ state: 'saved', kind: item.kind, thumb, ...saved(it) })
+    return true
+  } catch (e) {
+    await show({ state: 'failed', kind: item.kind, name, thumb, error: errorText(e) })
+    return false
+  }
 }
 
 const escapeAlt = (s: string) => s.replace(/[[\]\\]/g, '\\$&')
 
-function clipMarkdown(tab: browser.tabs.Tab, place: Place, tags: string[]): Promise<boolean> {
-  return start(tab.id, async (show) => {
-    const page: Page = { tabId: tab.id, frameId: 0, url: tab.url, title: tab.title }
-    const name = safeName(tab.title ?? '') || hostOf(tab.url) || 'ノート'
-    await show({ state: 'saving', kind: 'note', name })
-    try {
-      const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
-        throw new Error('このページの本文は抽出できません')
-      })
-      const modes = (await loadSettings()).clipMedia
-      let body = got.markdown
-      const attached: string[] = []
-      const downloads = got.media.filter((m) => modes[m.kind] === 'download')
-      let done = 0
-      for (const [i, m] of got.media.entries()) {
-        let embed = m.html
-        if (modes[m.kind] === 'download') {
-          await show({ state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
-          try {
-            const it = await importFile(m.src, page, place, [], m.alt || name)
-            attached.push(it.id)
-            embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
-          } catch {
-            embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
-          }
+async function clipMarkdown(show: Show, { page, place, tags }: MarkdownJob): Promise<boolean> {
+  const name = safeName(page.title ?? '') || hostOf(page.url) || 'ノート'
+  await show({ state: 'saving', kind: 'note', name })
+  try {
+    const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
+      throw new Error('このページの本文は抽出できません')
+    })
+    const modes = (await loadSettings()).clipMedia
+    let body = got.markdown
+    const attached: string[] = []
+    const downloads = got.media.filter((m) => modes[m.kind] === 'download')
+    let done = 0
+    for (const [i, m] of got.media.entries()) {
+      let embed = m.html
+      if (modes[m.kind] === 'download') {
+        await show({ state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
+        try {
+          const it = await importFile(m.src, page, place, [], m.alt || name)
+          attached.push(it.id)
+          embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
+        } catch {
+          embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
         }
-        body = body.replaceAll(imageToken(i), embed)
       }
-      const note = await native.call<Item>('notes.create', {
-        name: safeName(got.title) || name,
-        body,
-        ...(tab.url && { url: tab.url }),
-        ...placeParams(place),
-        tags,
-      })
-      await show({ state: 'saved', kind: 'note', ...saved(note), attached })
-      return true
-    } catch (e) {
-      await show({ state: 'failed', kind: 'note', name, error: errorText(e) })
-      return false
+      body = body.replaceAll(imageToken(i), embed)
     }
-  })
+    const note = await native.call<Item>('notes.create', {
+      name: safeName(got.title) || name,
+      body,
+      ...(page.url && { url: page.url }),
+      ...placeParams(place),
+      tags,
+    })
+    await show({ state: 'saved', kind: 'note', ...saved(note), attached })
+    return true
+  } catch (e) {
+    await show({ state: 'failed', kind: 'note', name, error: errorText(e) })
+    return false
+  }
 }
 
 async function refreshTargets(lib: Places) {
@@ -262,11 +295,10 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
       return native.call('libraries.list')
     case 'clip': {
       const tab = await browser.tabs.get(msg.tabId)
-      if (msg.mode === 'url') {
-        if (tab.url) void start(tab.id, (show) => saveLink(show, tab.url ?? '', tab.title, msg.place, msg.tags))
-      } else {
-        void clipMarkdown(tab, msg.place, msg.tags)
-      }
+      const page: Page = { tabId: tab.id, frameId: 0, url: tab.url, title: tab.title }
+      const { place, tags } = msg
+      if (msg.mode === 'markdown') void start({ type: 'markdown', page, place, tags })
+      else if (tab.url) void start({ type: 'item', item: { kind: 'url', url: tab.url, title: tab.title }, page, place, tags })
       return null
     }
     case 'save': {
@@ -277,7 +309,7 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
         url: sender.tab?.url ?? sender.url,
         title: sender.tab?.title,
       }
-      return saveItem(msg.item, page, msg.target ?? s.place, s.tags)
+      return start({ type: 'item', item: msg.item, page, place: msg.target ?? s.place, tags: s.tags })
     }
     case 'reader':
       await toggleReader(msg.tabId)
@@ -285,9 +317,11 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'open-app':
       await native.call('app.show', msg.id ? { id: msg.id } : {})
       return null
-    case 'retry':
-      void jobs.get(msg.key)?.()
+    case 'retry': {
+      const job = await remembered(msg.key)
+      if (job) void run(msg.key, job)
       return null
+    }
     case 'move':
       for (const id of msg.ids) await native.call('items.move', { id, ...placeParams(msg.place) })
       return null
@@ -297,7 +331,7 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
   }
 }
 
-browser.runtime.onMessage.addListener((msg: unknown, sender) => handle(msg as Request, sender))
+answer((msg, sender) => handle(msg as Request, sender))
 
 async function toggleReader(tabId: number) {
   await askTab(page(tabId), { type: 'reader' }).catch(() => {
@@ -326,8 +360,8 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const page: Page = { tabId: tab?.id, frameId: info.frameId, url: info.pageUrl ?? tab?.url, title: tab?.title }
   if (info.menuItemId === 'save-media' && info.srcUrl) {
     const kind = info.mediaType === 'audio' || info.mediaType === 'video' ? info.mediaType : 'image'
-    void saveItem({ kind, src: info.srcUrl }, page, s.place, s.tags)
+    void start({ type: 'item', item: { kind, src: info.srcUrl }, page, place: s.place, tags: s.tags })
   } else if (info.menuItemId === 'save-link' && info.linkUrl) {
-    void saveItem({ kind: 'url', url: info.linkUrl, title: info.linkText }, page, s.place, s.tags)
+    void start({ type: 'item', item: { kind: 'url', url: info.linkUrl, title: info.linkText }, page, place: s.place, tags: s.tags })
   }
 })
