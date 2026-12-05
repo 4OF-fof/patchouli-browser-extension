@@ -56,7 +56,8 @@ body {
   flex: none;
 }
 
-.targets-section.off {
+.targets-section.off,
+.row.off {
   opacity: 0.45;
 }
 .target {

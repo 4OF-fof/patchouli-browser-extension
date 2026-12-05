@@ -17,7 +17,7 @@ import {
 import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
-/** data: と blob: のファイルをページで取得するときの上限。 */
+/** ブラウザでファイルを取得するときの上限。中身をメッセージで Patchouli にわたすので、大きいものは取らない。 */
 const BROWSER_LIMIT = 64 * 1024 * 1024
 /** 再試行できるように覚えておく保存の件数。 */
 const MAX_JOBS = 20
@@ -140,18 +140,53 @@ async function askTab<T>(page: Page, msg: TabRequest): Promise<T> {
 }
 
 /** 設定で許可したときだけ、ダウンロード先のサイトの Cookie を Patchouli にわたす。 */
-async function cookieFor(src: string): Promise<string | undefined> {
-  if (!(await loadSettings()).sendCookies) return undefined
+async function cookieFor(src: string, send: boolean): Promise<string | undefined> {
+  if (!send) return undefined
   if (!(await browser.permissions.contains({ permissions: ['cookies'] }))) return undefined
   const list = await browser.cookies.getAll({ url: src })
   return list.length ? list.map((c) => `${c.name}=${c.value}`).join('; ') : undefined
 }
 
-/** http と https は Patchouli がダウンロードする。data: と blob: はページの中でしか読めないので、ページで取得してわたす。 */
+const dnr = browser.declarativeNetRequest
+/** 前のバックグラウンドが取得の途中で止まると、Referer の規則が残る。片付け終えるまで新しい規則を足さない。 */
+const rulesReady = dnr
+  .getSessionRules()
+  .then((rules) => dnr.updateSessionRules({ removeRuleIds: rules.map((r) => r.id) }))
+  .catch(() => {})
+let nextRule = 1
+
+/** ブラウザの通信で取得する。拡張機能の fetch は Referer を決められないので、取得のあいだだけ規則でページの URL に付け替える。 */
+async function fetchInBrowser(src: string, referer: string | undefined): Promise<Fetched> {
+  if (!referer) return fetchData(src, BROWSER_LIMIT)
+  await rulesReady
+  const id = nextRule++
+  await dnr.updateSessionRules({
+    addRules: [
+      {
+        id,
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
+        // urlFilter で意味を持つ文字は、どの文字にも合う * に置き換える
+        condition: { urlFilter: `|${src.replace(/[*^|]/g, '*')}|`, tabIds: [browser.tabs.TAB_ID_NONE] },
+      },
+    ],
+  })
+  try {
+    return await fetchData(src, BROWSER_LIMIT)
+  } finally {
+    await dnr.updateSessionRules({ removeRuleIds: [id] }).catch(() => {})
+  }
+}
+
+/**
+ * http と https は、設定に従ってブラウザか Patchouli が取得する。
+ * data: と blob: はページの中でしか読めないので、ページで取得してわたす。
+ */
 async function importFile(src: string, page: Page, place: Place, tags: string[], fallback: string): Promise<Item> {
-  if (/^https?:/i.test(src)) {
-    const referer = page.url && /^https?:/i.test(page.url) ? page.url : undefined
-    const cookie = await cookieFor(src)
+  const web = /^https?:/i.test(src)
+  const referer = page.url && /^https?:/i.test(page.url) ? page.url : undefined
+  const s = await loadSettings()
+  if (web && s.fetchWith === 'patchouli') {
+    const cookie = await cookieFor(src, s.sendCookies)
     const it = await native.call<Item>('items.importUrl', {
       url: src,
       ...placeParams(place),
@@ -162,8 +197,9 @@ async function importFile(src: string, page: Page, place: Place, tags: string[],
     if (page.url) await native.call('items.update', { id: it.id, url: page.url }).catch(() => {})
     return it
   }
-  const got: Fetched =
-    page.tabId === undefined
+  const got: Fetched = web
+    ? await fetchInBrowser(src, referer)
+    : page.tabId === undefined
       ? await fetchData(src, BROWSER_LIMIT)
       : await askTab<Fetched>(page, { type: 'fetch', url: src, limit: BROWSER_LIMIT }).catch((e) => ({
           error: errorText(e),

@@ -19,7 +19,9 @@ export interface Settings {
   tags: string[]
   band: boolean
   mediaButton: boolean
-  /** ダウンロードのときに、ダウンロード先のサイトの Cookie を Patchouli にわたす */
+  /** 画像・音声・動画を取得するもの。browser は拡張機能がブラウザの通信で取り、patchouli は Patchouli がダウンロードする */
+  fetchWith: 'browser' | 'patchouli'
+  /** Patchouli がダウンロードするときに、ダウンロード先のサイトの Cookie をわたす */
   sendCookies: boolean
   /** Markdown で保存するときの画像・動画・音声。download は素材として取り込んで埋め込み、html はタグのまま残す */
   clipMedia: Record<MediaKind, 'download' | 'html'>
@@ -36,6 +38,7 @@ export const DEFAULTS: Settings = {
   tags: [],
   band: true,
   mediaButton: true,
+  fetchWith: 'browser',
   sendCookies: false,
   clipMedia: { image: 'download', video: 'html', audio: 'html' },
   targets: [],

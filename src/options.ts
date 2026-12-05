@@ -142,6 +142,20 @@ async function main() {
   const MEDIA_LABEL = { image: '画像', video: '動画', audio: '音声' }
 
   // ダウンロード。Cookie を読む権限は、オンにしたときにだけ求める
+  const FETCHERS = [
+    ['browser', 'ブラウザ'],
+    ['patchouli', 'Patchouli'],
+  ] as const
+  const fetchButtons = FETCHERS.map(([value, label]) => {
+    const b = h('button', { type: 'button', class: 'segment', role: 'radio' }, label)
+    b.addEventListener('click', () => void update({ fetchWith: value }))
+    return { value, b }
+  })
+  const fetchChoice = h(
+    'div',
+    { class: 'segments', role: 'radiogroup', 'aria-labelledby': 'fetch-with' },
+    fetchButtons.map((x) => x.b),
+  )
   const cookieSwitch = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-labelledby': 'send-cookies' })
   cookieSwitch.addEventListener('click', async () => {
     if (settings.sendCookies) {
@@ -150,6 +164,11 @@ async function main() {
     }
     if (await browser.permissions.request({ permissions: ['cookies'] })) await update({ sendCookies: true })
   })
+  const cookieRow = row(
+    h('span', { class: 'row-label', id: 'send-cookies' }, 'ログイン情報を送信'),
+    'Patchouli がダウンロードするときに、そのサイトの Cookie を渡します。オフのときは Referer のみを送信します',
+    cookieSwitch,
+  )
 
   // 帯の登録先
   const targetList = h('div', { class: 'targets' })
@@ -243,10 +262,11 @@ async function main() {
       section(
         'ダウンロード',
         row(
-          h('span', { class: 'row-label', id: 'send-cookies' }, 'ログイン情報を送信'),
-          '画像や動画をダウンロードするときに、そのサイトの Cookie を Patchouli に渡します。オフのときは Referer のみを送ります',
-          cookieSwitch,
+          h('span', { class: 'row-label', id: 'fetch-with' }, 'ファイルの取得方法'),
+          'ブラウザではページと同じログイン状態で画像・音声・動画を取得します（64 MiB まで）。Patchouli では Patchouli がダウンロードします',
+          fetchChoice,
         ),
+        cookieRow,
       ),
       targetsSection,
     ),
@@ -350,7 +370,10 @@ async function main() {
     tags.set(settings.tags)
     bandSwitch.setAttribute('aria-checked', String(settings.band))
     mediaSwitch.setAttribute('aria-checked', String(settings.mediaButton))
+    for (const x of fetchButtons) x.b.setAttribute('aria-checked', String(settings.fetchWith === x.value))
     cookieSwitch.setAttribute('aria-checked', String(settings.sendCookies))
+    cookieRow.classList.toggle('off', settings.fetchWith !== 'patchouli')
+    cookieRow.inert = settings.fetchWith !== 'patchouli'
     for (const c of mediaChoices) c.sync()
     targetsSection.classList.toggle('off', !settings.band)
     targetsSection.inert = !settings.band
