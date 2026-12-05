@@ -379,6 +379,8 @@
   color: var(--muted);
 }
 .toast-sub.danger {
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--danger);
 }
 .toast-spin {
