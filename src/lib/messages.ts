@@ -36,6 +36,8 @@ export type Request =
   | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place; tags: string[] }
   | { type: 'save'; item: SaveItem; target?: Place }
   | { type: 'open-app' }
+  /** 保存した項目を Voile で開く */
+  | { type: 'open-item'; link: string }
   | { type: 'reader'; tabId: number }
   /** purge は、同じ名前の削除済みを完全に削除してから保存する */
   | { type: 'retry'; key: string; purge: boolean }
@@ -50,6 +52,7 @@ export interface Responses {
   clip: null
   save: boolean
   'open-app': null
+  'open-item': null
   reader: null
   retry: null
   move: null
@@ -77,6 +80,8 @@ export interface Toast {
   id?: string
   place?: Place
   tags?: string[]
+  /** 保存したものを Voile で開くリンク */
+  link?: string
   /** 一緒に保存した素材。保存先を変えると、一緒に移動する */
   attached?: string[]
   /** 取り込み終えたファイルの件数と、取り込む件数 */

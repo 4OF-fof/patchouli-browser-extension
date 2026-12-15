@@ -54,6 +54,8 @@ function failure(e: RpcError): Error {
 let port: Port | undefined
 /** いまの接続の hello で指定したライブラリ。 */
 let library = ''
+/** Voile のリンクのスキーム。開発版のコアにつないでいれば、開発版の Voile のもの。 */
+let scheme = 'voile'
 let status: Status = { state: 'offline' }
 let opening: Promise<void> | undefined
 let next = 1
@@ -61,6 +63,9 @@ const pending = new Map<number, Pending>()
 const statusListeners = new Set<(s: Status) => void>()
 
 export const current = () => status
+
+/** いまのライブラリの項目を Voile で開くリンク。 */
+export const itemLink = (id: string) => `${scheme}://open?${new URLSearchParams({ library, item: id })}`
 
 export function onStatus(fn: (s: Status) => void) {
   statusListeners.add(fn)
@@ -132,6 +137,7 @@ function tryHost(host: string, lib: string): Promise<void> {
         settle()
         port = p
         library = lib
+        scheme = host.endsWith('.debug') ? 'voile-debug' : 'voile'
         setStatus({ state: 'connected' })
         resolve()
       },

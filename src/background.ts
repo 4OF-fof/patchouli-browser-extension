@@ -62,8 +62,9 @@ type Job = ItemJob | MarkdownJob
 
 type Show = (t: Omit<Toast, 'key'>) => Promise<void>
 
-const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
+const saved = (it: Item): Pick<Toast, 'id' | 'link' | 'name' | 'place' | 'tags'> => ({
   id: it.id,
+  link: native.itemLink(it.id),
   name: it.name,
   place: { folder: it.folder },
   tags: it.tags,
@@ -367,6 +368,10 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
       return null
     case 'open-app':
       await native.call('window.show')
+      return null
+    case 'open-item':
+      if (sender.tab?.id !== undefined && /^voile(-debug)?:/.test(msg.link))
+        await browser.tabs.update(sender.tab.id, { url: msg.link })
       return null
     case 'retry': {
       const job = await remembered(msg.key)

@@ -165,6 +165,16 @@ function render(c: Card) {
     c.editBtn = button('変更', () => setEditing(c, !c.edit))
     c.editBtn.setAttribute('aria-pressed', 'false')
     actions.push(c.editBtn)
+    const link = t.link
+    if (link)
+      actions.push(
+        button('開く', () => {
+          ask({ type: 'open-item', link }).then(
+            () => close(c),
+            (e: unknown) => setSub(c, `Voile を開けませんでした：${errorText(e)}`, true),
+          )
+        }),
+      )
   }
   const x = h('button', { type: 'button', class: 'toast-x', 'aria-label': '閉じる' }, icon('x', 14, { stroke: 2 }))
   x.addEventListener('click', () => close(c))
