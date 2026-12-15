@@ -1,6 +1,6 @@
 import { h, icon, replace } from '../lib/dom.ts'
 import { type Request, type SaveItem, ask } from '../lib/messages.ts'
-import type { Place } from '../lib/places.ts'
+import { type Place, iconOfPlace } from '../lib/places.ts'
 import type { Settings, Target } from '../lib/settings.ts'
 import { isOurs, root } from './root.ts'
 
@@ -77,7 +77,7 @@ export function setupBand(get: () => Settings, signal: AbortSignal) {
     if (target) {
       replace(
         z,
-        icon(target.icon, 20, { stroke: 1.5 }),
+        icon(iconOfPlace(target), 20, { stroke: 1.5 }),
         h('div', { class: 'zone-name' }, target.name),
         target.sub && h('div', { class: 'zone-sub' }, target.sub),
       )

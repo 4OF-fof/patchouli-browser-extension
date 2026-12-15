@@ -93,7 +93,7 @@ function editPanel(c: Card): HTMLElement {
   )
   const renderPlace = () => {
     const p = t.place ?? ROOT
-    replace(placeIcon, icon(iconOfPlace(lib, p), 14, { stroke: 2 }))
+    replace(placeIcon, icon(iconOfPlace(p), 14, { stroke: 2 }))
     placeValue.textContent = placeName(lib, p)
   }
   placeBtn.addEventListener('click', async () => {
@@ -158,18 +158,13 @@ function render(c: Card) {
   const actions: HTMLButtonElement[] = []
   c.editBtn = undefined
   if (t.state === 'failed') {
-    actions.push(button('再試行', () => void ask({ type: 'retry', key: t.key }).catch(() => {}), 'toast-act danger'))
+    const purge = !!t.trashed
+    const retry = () => void ask({ type: 'retry', key: t.key, purge }).catch(() => {})
+    actions.push(button(purge ? '完全に削除して保存' : '再試行', retry, 'toast-act danger'))
   } else if (t.state === 'saved' && t.id) {
-    const id = t.id
     c.editBtn = button('変更', () => setEditing(c, !c.edit))
     c.editBtn.setAttribute('aria-pressed', 'false')
-    actions.push(
-      c.editBtn,
-      button('開く', () => {
-        close(c)
-        void ask({ type: 'open-app', id }).catch(() => {})
-      }),
-    )
+    actions.push(c.editBtn)
   }
   const x = h('button', { type: 'button', class: 'toast-x', 'aria-label': '閉じる' }, icon('x', 14, { stroke: 2 }))
   x.addEventListener('click', () => close(c))

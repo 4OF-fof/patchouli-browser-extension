@@ -68,7 +68,7 @@ async function main() {
     })
   })
   const renderPlace = () => {
-    replace(placeIcon, icon(iconOfPlace(lib, place), 14, { stroke: 2 }))
+    replace(placeIcon, icon(iconOfPlace(place), 14, { stroke: 2 }))
     placeValue.textContent = placeName(lib, place) || settings.placeLabel
     placeBtn.disabled = !lib
   }

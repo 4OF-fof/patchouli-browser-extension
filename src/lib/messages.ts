@@ -16,12 +16,10 @@ export interface LibraryInfo {
   error?: string
 }
 
-/** Patchouli で指定できるライブラリ。 */
+/** Patchouli で許可されたライブラリ。 */
 export interface LibraryChoice {
   id: string
   name: string
-  /** Patchouli で開いているか */
-  current: boolean
 }
 
 /** ページから保存するもの。 */
@@ -37,9 +35,10 @@ export type Request =
   | { type: 'libraries' }
   | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place; tags: string[] }
   | { type: 'save'; item: SaveItem; target?: Place }
-  | { type: 'open-app'; id?: string }
+  | { type: 'open-app' }
   | { type: 'reader'; tabId: number }
-  | { type: 'retry'; key: string }
+  /** purge は、同じ名前の削除済みを完全に削除してから保存する */
+  | { type: 'retry'; key: string; purge: boolean }
   | { type: 'move'; ids: string[]; place: Place }
   | { type: 'tag'; id: string; tag: string; on: boolean }
 
@@ -84,6 +83,8 @@ export interface Toast {
   done?: number
   total?: number
   error?: string
+  /** 削除済みに同じ名前があって失敗した */
+  trashed?: boolean
 }
 
 export type Fetched = { data: string; mime: string } | { tooLarge: true } | { error: string }

@@ -1,11 +1,10 @@
 import type { MediaKind } from './messages.ts'
-import { type Place, type PlaceIcon, ROOT } from './places.ts'
+import { type Place, ROOT } from './places.ts'
 
 /** 帯の登録先。名前と種類は、帯をすぐに表示できるよう覚えておき、ライブラリを読み込むたびに更新する。 */
 export interface Target extends Place {
   name: string
   sub: string
-  icon: PlaceIcon
 }
 
 export interface Settings {

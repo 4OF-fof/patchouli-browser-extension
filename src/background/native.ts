@@ -1,15 +1,19 @@
 import type { Status } from '../lib/messages.ts'
 import { load as loadSettings } from '../lib/settings.ts'
 
-/** Patchouli の CLI（Native Messaging のホスト）を通して、アプリと JSON-RPC でやり取りする。 */
+/** Patchouli の CLI（Native Messaging のホスト）を通して、コアと JSON-RPC でやり取りする。 */
 
 const HELLO = {
   name: `Web クリッパー（${__BROWSER__ === 'chrome' ? 'Chrome' : 'Firefox'}）`,
-  permissions: ['read.metadata', 'create.asset', 'create.note', 'write.metadata', 'app.window'],
+  protocol: '1.0',
+  permissions: ['item.read', 'item.write', 'asset.create', 'note.create'],
 }
 
 /** 保存先のライブラリを選んでいなくても使える操作。 */
-const WITHOUT_LIBRARY = new Set(['libraries.list', 'app.show'])
+const WITHOUT_LIBRARY = new Set(['libraries.list', 'window.show'])
+
+/** 確かめが要る失敗の番号。 */
+const CONFIRM = -32003
 
 export const CHOOSE_LIBRARY = 'Web クリッパーの設定で、保存先のライブラリを選んでください'
 
@@ -24,14 +28,28 @@ interface Pending {
   reject: (e: Error) => void
 }
 
+interface RpcError {
+  code?: number
+  message?: string
+  data?: { kind?: string } | null
+}
+
 interface RpcMessage {
   id?: number | null
   result?: unknown
-  error?: { message?: string }
+  error?: RpcError
 }
 
 /** ホストはあるが、hello を断られた。ほかのホストは試さない。 */
 class Refused extends Error {}
+
+/** 削除済みに同じ名前がある。利用者に確かめてから purgeTrashed を付けて送り直す。 */
+export class Trashed extends Error {}
+
+function failure(e: RpcError): Error {
+  const message = e.message ?? 'Patchouli でエラーが発生しました'
+  return e.code === CONFIRM && e.data?.kind === 'trashed' ? new Trashed(message) : new Error(message)
+}
 
 let port: Port | undefined
 /** いまの接続の hello で指定したライブラリ。 */
@@ -71,7 +89,7 @@ function receive(msg: RpcMessage) {
   const p = pending.get(msg.id)
   if (!p) return
   pending.delete(msg.id)
-  if (msg.error) p.reject(new Error(msg.error.message ?? 'Patchouli でエラーが発生しました'))
+  if (msg.error) p.reject(failure(msg.error))
   else p.resolve(msg.result)
 }
 
@@ -108,7 +126,8 @@ function tryHost(host: string, lib: string): Promise<void> {
         reject(new Error(message))
       }
     })
-    send(p, 'hello', lib ? { ...HELLO, library: lib } : HELLO).then(
+    // 一覧には許されたライブラリしか出ないので、保存先を選ぶまではすべてを求める
+    send(p, 'hello', { ...HELLO, ...(lib ? { library: lib } : { libraries: '*' }) }).then(
       () => {
         settle()
         port = p

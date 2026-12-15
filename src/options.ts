@@ -1,7 +1,7 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type LibraryChoice, type Status, ask, errorText } from './lib/messages.ts'
 import { openChoiceMenu, openPlaceMenu } from './lib/menu.ts'
-import { type Places, ROOT, describe, placeName, samePlace } from './lib/places.ts'
+import { type Places, ROOT, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
 import { MAX_TARGETS, type Settings, type Target, load, save, watch } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
@@ -73,9 +73,9 @@ async function main() {
     }
     openChoiceMenu({
       anchor: libraryBtn,
-      choices: choices.map((l) => ({ value: l.id, label: l.name, badge: l.current ? '開いています' : undefined })),
+      choices: choices.map((l) => ({ value: l.id, label: l.name })),
       current: settings.library,
-      empty: '指定できるライブラリがありません',
+      empty: '許可されたライブラリがありません',
       onPick: (id) => {
         if (id === settings.library) return
         const name = choices.find((l) => l.id === id)?.name ?? ''
@@ -217,7 +217,7 @@ async function main() {
         row('Patchouli', connSub, h('span', { class: 'state' }, connDot, connLabel), openBtn),
         row(
           h('span', { class: 'row-label', id: 'library' }, 'ライブラリ'),
-          '保存先のライブラリです。Patchouli で開いているときだけ保存できます',
+          '保存先のライブラリです。一覧に表示するライブラリは、Patchouli のウィンドウの「アプリ」で許可します',
           libraryBtn,
         ),
       ),
@@ -305,7 +305,7 @@ async function main() {
       'div',
       { class: 'target', draggable: 'true' },
       grip,
-      h('span', { class: 'target-icon', 'aria-hidden': 'true' }, icon(t.icon, 16)),
+      h('span', { class: 'target-icon', 'aria-hidden': 'true' }, icon(iconOfPlace(t), 16)),
       h(
         'div',
         { class: 'target-text' },

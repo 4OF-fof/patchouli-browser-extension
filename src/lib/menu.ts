@@ -1,5 +1,5 @@
 import { h, icon } from './dom.ts'
-import { type Place, type PlaceIcon, type Places, ROOT, foldersIn, iconOf, samePlace } from './places.ts'
+import { type Place, type Places, ROOT, foldersIn, samePlace } from './places.ts'
 
 export interface PlaceMenuOptions {
   lib: Places
@@ -18,7 +18,6 @@ export interface PlaceMenuOptions {
 interface Row {
   place: Place
   label: string
-  icon: PlaceIcon
   sub: boolean
 }
 
@@ -27,9 +26,9 @@ const EDGE = 8
 
 function rowsOf(lib: Places, parent?: Place): Row[] {
   const rows = foldersIn(lib, parent?.folder ?? null).map(
-    (f): Row => ({ place: { folder: f.id }, label: f.name, icon: iconOf(f), sub: foldersIn(lib, f.id).length > 0 }),
+    (f): Row => ({ place: { folder: f.id }, label: f.name, sub: foldersIn(lib, f.id).length > 0 }),
   )
-  return parent ? rows : [{ place: ROOT, label: 'フォルダなし', icon: 'none', sub: false }, ...rows]
+  return parent ? rows : [{ place: ROOT, label: 'フォルダなし', sub: false }, ...rows]
 }
 
 function placeAt(menu: HTMLElement, x: number, y: number) {
@@ -45,7 +44,7 @@ const rowsIn = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLButtonElemen
 
 export interface ChoiceMenuOptions {
   anchor: HTMLElement
-  choices: { value: string; label: string; badge?: string }[]
+  choices: { value: string; label: string }[]
   current?: string
   /** 選べるものがないときに出す文 */
   empty: string
@@ -75,7 +74,6 @@ export function openChoiceMenu(o: ChoiceMenuOptions): () => void {
       'button',
       { type: 'button', class: 'menu-row', role: 'menuitem' },
       h('span', { class: 'menu-label' }, c.label),
-      c.badge ? h('span', { class: 'menu-badge' }, c.badge) : null,
       c.value === o.current ? icon('check', 14, { class: 'menu-check', stroke: 2 }) : null,
     )
     row.addEventListener('click', () => {
@@ -141,7 +139,8 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
     return null
   }
 
-  const rowIcon = (r: Row) => (r.icon === 'none' ? h('span', { class: 'menu-icon' }) : icon(r.icon, 14, { class: 'menu-icon', stroke: 2 }))
+  const rowIcon = (r: Row) =>
+    r.place.folder ? icon('folder', 14, { class: 'menu-icon', stroke: 2 }) : h('span', { class: 'menu-icon' })
 
   function cascade(level: number, parent: Place | undefined, x: number, y: number) {
     trimTo(level)

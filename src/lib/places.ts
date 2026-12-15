@@ -3,19 +3,9 @@ export interface Place {
   folder: string | null
 }
 
-/** Patchouli が項目のフォルダを返すときの形。 */
-export interface Ref {
-  id: string
-  name: string
-  /** 外側から順に並べたフォルダの名前を「 / 」でつないだもの */
-  path: string
-}
-
 export interface Folder {
   id: string
   name: string
-  /** 印のないフォルダは null、拡張フォルダは <プラグイン ID>/<名前> */
-  type: string | null
   /** 親のフォルダの ID。ライブラリの直下なら null */
   parent: string | null
 }
@@ -30,13 +20,9 @@ export const ROOT: Place = { folder: null }
 
 export const samePlace = (a: Place, b: Place) => (a.folder ?? null) === (b.folder ?? null)
 
-const isExtension = (f: Folder) => f.type !== null
-
-/** 直下のフォルダ。印のないフォルダを先に、それぞれ名前の順に並べる。 */
+/** 直下のフォルダを名前の順に並べる。 */
 export function foldersIn(lib: Places, parent: string | null): Folder[] {
-  return lib.folders
-    .filter((f) => f.parent === parent)
-    .toSorted((a, b) => Number(isExtension(a)) - Number(isExtension(b)) || a.name.localeCompare(b.name))
+  return lib.folders.filter((f) => f.parent === parent).toSorted((a, b) => a.name.localeCompare(b.name))
 }
 
 function folderPath(lib: Places, id: string): Folder[] {
@@ -61,25 +47,15 @@ export function placeName(lib: Places | undefined, p: Place): string {
     .join(' / ')
 }
 
-export type PlaceIcon = 'project' | 'folder' | 'none'
-
-export const iconOf = (f: Folder): PlaceIcon => (isExtension(f) ? 'project' : 'folder')
-
-/** 保存先のアイコン。フォルダの一覧がまだ届いていなければ、印のないフォルダのものにする。 */
-export function iconOfPlace(lib: Places | undefined, p: Place): PlaceIcon {
-  if (!p.folder) return 'none'
-  const f = lib?.folders.find((x) => x.id === p.folder)
-  return f ? iconOf(f) : 'folder'
-}
+export const iconOfPlace = (p: Place) => (p.folder ? 'folder' : 'none')
 
 /** 帯と設定の一覧に出す名前と、その下に添える種類。 */
-export function describe(lib: Places, p: Place): { name: string; sub: string; icon: PlaceIcon } {
-  if (!p.folder) return { name: 'フォルダなし', sub: '', icon: 'none' }
+export function describe(lib: Places, p: Place): { name: string; sub: string } {
+  if (!p.folder) return { name: 'フォルダなし', sub: '' }
   const f = lib.folders.find((x) => x.id === p.folder)
-  if (!f) return { name: 'フォルダ', sub: '', icon: 'folder' }
-  if (isExtension(f)) return { name: f.name, sub: '拡張フォルダ', icon: 'project' }
+  if (!f) return { name: 'フォルダ', sub: '' }
   const parent = f.parent ? lib.folders.find((x) => x.id === f.parent)?.name : undefined
-  return { name: f.name, sub: parent ? `${parent} のフォルダ` : 'フォルダ', icon: 'folder' }
+  return { name: f.name, sub: parent ? `${parent} のフォルダ` : 'フォルダ' }
 }
 
 /** Patchouli の操作に渡す保存先（ID）。 */

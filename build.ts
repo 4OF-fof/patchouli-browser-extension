@@ -12,7 +12,7 @@ const watch = process.argv.includes('--watch')
 const root = import.meta.dirname
 const dist = path.join(root, 'dist')
 
-const HOST = 'dev.4of.patchouli'
+const HOST = 'dev.4of.patchouli.core'
 const hosts = dev ? [`${HOST}.debug`, HOST] : [HOST]
 
 /** Chrome 版の ID（coglbafanhooeljjedebgdjffljkohnb）を決める公開鍵。Patchouli はこの ID からの接続を登録なしで受け付ける。 */

@@ -14,7 +14,7 @@ import {
   imageToken,
   received,
 } from './lib/messages.ts'
-import { type Folder, type Place, type Places, type Ref, describe, exists, placeName, placeParams } from './lib/places.ts'
+import { type Folder, type Place, type Places, describe, exists, placeName, placeParams } from './lib/places.ts'
 import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
 
 /** ブラウザでファイルを取得するときの上限。中身をメッセージで Patchouli にわたすので、大きいものは取らない。 */
@@ -26,7 +26,8 @@ const JOBS = 'jobs'
 interface Item {
   id: string
   name: string
-  folder: Ref | null
+  /** フォルダの ID。ライブラリの直下なら null */
+  folder: string | null
   tags: string[]
 }
 
@@ -37,18 +38,22 @@ interface Page {
   title?: string
 }
 
-interface ItemJob {
+interface Dest {
+  place: Place
+  /** 同じ名前の削除済みを、完全に削除してから保存する */
+  purge?: boolean
+}
+
+interface ItemJob extends Dest {
   type: 'item'
   item: SaveItem
   page: Page
-  place: Place
   tags: string[]
 }
 
-interface MarkdownJob {
+interface MarkdownJob extends Dest {
   type: 'markdown'
   page: Page
-  place: Place
   tags: string[]
 }
 
@@ -60,9 +65,17 @@ type Show = (t: Omit<Toast, 'key'>) => Promise<void>
 const saved = (it: Item): Pick<Toast, 'id' | 'name' | 'place' | 'tags'> => ({
   id: it.id,
   name: it.name,
-  place: { folder: it.folder?.id ?? null },
+  place: { folder: it.folder },
   tags: it.tags,
 })
+
+const failed = (e: unknown): Pick<Toast, 'state' | 'error' | 'trashed'> => ({
+  state: 'failed',
+  error: errorText(e),
+  trashed: e instanceof native.Trashed,
+})
+
+const destParams = (d: Dest) => ({ ...placeParams(d.place), ...(d.purge && { purgeTrashed: true }) })
 
 let remembering = Promise.resolve()
 
@@ -181,7 +194,7 @@ async function fetchInBrowser(src: string, referer: string | undefined): Promise
  * http と https は、設定に従ってブラウザか Patchouli が取得する。
  * data: と blob: はページの中でしか読めないので、ページで取得してわたす。
  */
-async function importFile(src: string, page: Page, place: Place, tags: string[], fallback: string): Promise<Item> {
+async function importFile(src: string, page: Page, dest: Dest, tags: string[], fallback: string): Promise<Item> {
   const web = /^https?:/i.test(src)
   const referer = page.url && /^https?:/i.test(page.url) ? page.url : undefined
   const s = await loadSettings()
@@ -189,12 +202,12 @@ async function importFile(src: string, page: Page, place: Place, tags: string[],
     const cookie = await cookieFor(src, s.sendCookies)
     const it = await native.call<Item>('items.importUrl', {
       url: src,
-      ...placeParams(place),
+      ...destParams(dest),
       tags,
       ...(referer && { referer }),
       ...(cookie && { cookie }),
     })
-    if (page.url) await native.call('items.update', { id: it.id, url: page.url }).catch(() => {})
+    if (page.url) await native.call('items.update', { ids: [it.id], url: page.url }).catch(() => {})
     return it
   }
   const got: Fetched = web
@@ -209,45 +222,47 @@ async function importFile(src: string, page: Page, place: Place, tags: string[],
   return native.call<Item>('items.importData', {
     name: fileName(src, got.mime, fallback),
     data: got.data,
-    ...placeParams(place),
+    ...destParams(dest),
     tags,
     ...(page.url && { url: page.url }),
   })
 }
 
-async function saveLink(show: Show, url: string, title: string | undefined, place: Place, tags: string[]) {
+async function saveLink(show: Show, url: string, title: string | undefined, dest: Dest, tags: string[]) {
   const name = title && title.length <= 100 ? safeName(title) : ''
   const label = name || hostOf(url) || url
   await show({ state: 'saving', kind: 'url', name: label })
   try {
-    const it = await native.call<Item>('items.addLink', { url, ...(name && { name }), ...placeParams(place), tags })
+    const it = await native.call<Item>('items.addLink', { url, ...(name && { name }), ...destParams(dest), tags })
     await show({ state: 'saved', kind: 'url', ...saved(it) })
     return true
   } catch (e) {
-    await show({ state: 'failed', kind: 'url', name: label, error: errorText(e) })
+    await show({ kind: 'url', name: label, ...failed(e) })
     return false
   }
 }
 
-async function saveItem(show: Show, { item, page, place, tags }: ItemJob): Promise<boolean> {
-  if (item.kind === 'url') return saveLink(show, item.url, item.title, place, tags)
+async function saveItem(show: Show, job: ItemJob): Promise<boolean> {
+  const { item, page, tags } = job
+  if (item.kind === 'url') return saveLink(show, item.url, item.title, job, tags)
   const fallback = item.alt || page.title || item.kind
   const name = displayName(item.src, safeName(fallback) || item.kind)
   const thumb = item.kind === 'image' && /^https?:/i.test(item.src) ? item.src : undefined
   await show({ state: 'saving', kind: item.kind, name, thumb })
   try {
-    const it = await importFile(item.src, page, place, tags, fallback)
+    const it = await importFile(item.src, page, job, tags, fallback)
     await show({ state: 'saved', kind: item.kind, thumb, ...saved(it) })
     return true
   } catch (e) {
-    await show({ state: 'failed', kind: item.kind, name, thumb, error: errorText(e) })
+    await show({ kind: item.kind, name, thumb, ...failed(e) })
     return false
   }
 }
 
 const escapeAlt = (s: string) => s.replace(/[[\]\\]/g, '\\$&')
 
-async function clipMarkdown(show: Show, { page, place, tags }: MarkdownJob): Promise<boolean> {
+async function clipMarkdown(show: Show, job: MarkdownJob): Promise<boolean> {
+  const { page, place, tags } = job
   const name = safeName(page.title ?? '') || hostOf(page.url) || 'ノート'
   await show({ state: 'saving', kind: 'note', name })
   try {
@@ -264,7 +279,7 @@ async function clipMarkdown(show: Show, { page, place, tags }: MarkdownJob): Pro
       if (modes[m.kind] === 'download') {
         await show({ state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
         try {
-          const it = await importFile(m.src, page, place, [], m.alt || name)
+          const it = await importFile(m.src, page, { place }, [], m.alt || name)
           attached.push(it.id)
           embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
         } catch {
@@ -277,13 +292,13 @@ async function clipMarkdown(show: Show, { page, place, tags }: MarkdownJob): Pro
       name: safeName(got.title) || name,
       body,
       ...(page.url && { url: page.url }),
-      ...placeParams(place),
+      ...destParams(job),
       tags,
     })
     await show({ state: 'saved', kind: 'note', ...saved(note), attached })
     return true
   } catch (e) {
-    await show({ state: 'failed', kind: 'note', name, error: errorText(e) })
+    await show({ kind: 'note', name, ...failed(e) })
     return false
   }
 }
@@ -294,7 +309,7 @@ async function refreshTargets(lib: Places) {
   const targets = s.targets.map((t) => {
     if (!exists(lib, t)) return t
     const d = describe(lib, t)
-    if (d.name === t.name && d.sub === t.sub && d.icon === t.icon) return t
+    if (d.name === t.name && d.sub === t.sub) return t
     changed = true
     return { ...t, ...d }
   })
@@ -351,18 +366,18 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
       await toggleReader(msg.tabId)
       return null
     case 'open-app':
-      await native.call('app.show', msg.id ? { id: msg.id } : {})
+      await native.call('window.show')
       return null
     case 'retry': {
       const job = await remembered(msg.key)
-      if (job) void run(msg.key, job)
+      if (job) void run(msg.key, { ...job, purge: msg.purge })
       return null
     }
     case 'move':
-      for (const id of msg.ids) await native.call('items.move', { id, ...placeParams(msg.place) })
+      await native.call('items.move', { ids: msg.ids, ...placeParams(msg.place) })
       return null
     case 'tag':
-      await native.call('items.update', { id: msg.id, [msg.on ? 'addTags' : 'removeTags']: [msg.tag] })
+      await native.call('items.update', { ids: [msg.id], [msg.on ? 'addTags' : 'removeTags']: [msg.tag] })
       return null
   }
 }
