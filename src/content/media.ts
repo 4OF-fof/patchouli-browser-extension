@@ -1,6 +1,7 @@
 import { h, icon, replace } from '../lib/dom.ts'
 import { type Request, ask } from '../lib/messages.ts'
 import type { Settings } from '../lib/settings.ts'
+import { sourceOf } from '../lib/source.ts'
 import { isOurs, root } from './root.ts'
 
 type State = 'idle' | 'saving' | 'saved'
@@ -10,9 +11,6 @@ const HIDE_AFTER = 400
 const SAVED_FOR = 2000
 const MIN_VIDEO = { w: 160, h: 90 }
 const MIN_AUDIO = { w: 120, h: 20 }
-
-const srcOf = (el: HTMLMediaElement) =>
-  el.currentSrc || el.src || el.querySelector<HTMLSourceElement>('source[src]')?.src || ''
 
 const bigEnough = (el: HTMLMediaElement) => {
   const r = el.getBoundingClientRect()
@@ -92,7 +90,7 @@ export function setupMedia(get: () => Settings, signal: AbortSignal) {
       clearTimeout(savedTimer)
       state = 'saving'
       render()
-      const req: Request = { type: 'save', item: { kind: video ? 'video' : 'audio', src: srcOf(el) } }
+      const req: Request = { type: 'save', item: { kind: video ? 'video' : 'audio', src: sourceOf(el) } }
       const ok = await ask(req).catch(() => false)
       if (target !== el) return
       state = ok ? 'saved' : 'idle'
@@ -125,7 +123,7 @@ export function setupMedia(get: () => Settings, signal: AbortSignal) {
         break
       }
     }
-    if (found && srcOf(found) && bigEnough(found)) showFor(found)
+    if (found && sourceOf(found) && bigEnough(found)) showFor(found)
     else if (btn && !hideTimer && state !== 'saving') hideTimer = setTimeout(hide, HIDE_AFTER)
   }
 

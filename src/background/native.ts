@@ -1,4 +1,5 @@
 import type { Status } from '../lib/messages.ts'
+import { Failed, isReason } from '../lib/reasons.ts'
 
 /** Patchouli の CLI（Native Messaging のホスト）を通して、コアと JSON-RPC でやり取りする。 */
 
@@ -28,7 +29,7 @@ interface RpcMessage {
   method?: string
   params?: { event?: string; library?: string | null; data?: unknown }
   result?: unknown
-  error?: { message?: string }
+  error?: { code?: number; message?: string; data?: { reason?: unknown; status?: unknown; retryAfter?: unknown } }
 }
 
 /** ホストはあるが、hello を断られた。ほかのホストは試さない。 */
@@ -81,8 +82,23 @@ function receive(msg: RpcMessage) {
   const p = pending.get(msg.id)
   if (!p) return
   pending.delete(msg.id)
-  if (msg.error) p.reject(new Error(msg.error.message ?? 'Patchouli でエラーが発生しました'))
+  if (msg.error) p.reject(errorOf(msg.error))
   else p.resolve(msg.result)
+}
+
+/** コアの失敗。error.data に理由があれば Failed にする。 */
+function errorOf(error: NonNullable<RpcMessage['error']>): Error {
+  const message = error.message ?? 'Patchouli でエラーが発生しました'
+  const d = error.data
+  if (!d || !isReason(d.reason)) return new Error(message)
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+  const status = num(d.status)
+  const retryAfter = num(d.retryAfter)
+  return new Failed(
+    { reason: d.reason, ...(status !== undefined && { status }), ...(retryAfter !== undefined && { retryAfter }) },
+    'core',
+    message,
+  )
 }
 
 function dropped(p: Port, message: string) {

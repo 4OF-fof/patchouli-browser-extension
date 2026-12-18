@@ -1,11 +1,12 @@
 import { extract } from './clip/extract.ts'
 import { setupBand } from './content/band.ts'
+import { cancelAll, cancelFetch, readFetch, startFetch } from './content/fetch.ts'
 import { setupMedia } from './content/media.ts'
 import { toggleReader } from './content/reader.ts'
 import { removeRoot } from './content/root.ts'
-import { fetchData } from './lib/fetch.ts'
 import { type TabRequest, answer } from './lib/messages.ts'
 import { DEFAULTS, type Settings, load, watch } from './lib/settings.ts'
+import { shownOf, sourceOf } from './lib/source.ts'
 
 /**
  * 前に読み込んだものがページに残っていれば止めて引き継ぐ。開いていたページにあとから読み込むと 2 回目になることがあり、
@@ -17,6 +18,7 @@ const life = new AbortController()
 const { signal } = life
 document.addEventListener(STOP, () => life.abort(), { once: true })
 signal.addEventListener('abort', removeRoot)
+signal.addEventListener('abort', cancelAll)
 
 let settings: Settings = DEFAULTS
 const get = () => settings
@@ -27,10 +29,28 @@ void load().then((s) => {
   settings = s
 })
 
+/** 右クリックした画像・音声・動画。メニューから保存するときに、表示しているものより大きい候補を探す。 */
+let menuTarget: Element | null = null
+document.addEventListener(
+  'contextmenu',
+  (e) => {
+    menuTarget =
+      e.composedPath().find((n): n is Element => n instanceof HTMLImageElement || n instanceof HTMLMediaElement) ?? null
+  },
+  { capture: true, signal },
+)
+
 async function reply(m: TabRequest): Promise<unknown> {
   switch (m.type) {
     case 'fetch':
-      return fetchData(m.url, m.limit)
+      return startFetch(m.id, m.url, m.accept)
+    case 'read':
+      return readFetch(m.id)
+    case 'cancel':
+      cancelFetch(m.id)
+      return null
+    case 'source':
+      return menuTarget && shownOf(menuTarget) === m.src ? sourceOf(menuTarget) || null : null
     case 'extract':
       return extract(document)
     case 'reader':

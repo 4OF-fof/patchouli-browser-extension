@@ -4,6 +4,7 @@
  */
 import Defuddle, { createMarkdownContent } from 'defuddle/full'
 import { type Extracted, type MediaKind, imageToken } from '../lib/messages.ts'
+import { sourceOf } from '../lib/source.ts'
 import { copyWithoutFurniture } from './furniture.ts'
 
 export interface Readable {
@@ -39,15 +40,13 @@ export function readable(doc: Document): Readable {
   return { title: result.title || doc.title, body, url }
 }
 
-const mediaSrc = (el: Element) => el.getAttribute('src') || el.querySelector('source[src]')?.getAttribute('src') || ''
-
 export function extract(doc: Document): Extracted {
   const { title, body, url } = readable(doc)
   const media: Extracted['media'] = []
   const index = new Map<string, number>()
   for (const el of [...body.querySelectorAll('img, video, audio')]) {
     const kind = KINDS[el.tagName] ?? 'image'
-    const src = mediaSrc(el)
+    const src = sourceOf(el)
     if (!/^(https?|data|blob):/i.test(src)) {
       el.remove()
       continue

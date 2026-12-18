@@ -1,18 +1,8 @@
-import { displayName, fileName, safeName } from './background/files.ts'
+import { displayName, safeName } from './background/files.ts'
+import { type Item, Streaming, importFile } from './background/import.ts'
 import * as native from './background/native.ts'
-import { fetchData } from './lib/fetch.ts'
-import {
-  type Broadcast,
-  type Extracted,
-  type Fetched,
-  type Request,
-  type SaveItem,
-  type TabRequest,
-  answer,
-  errorText,
-  imageToken,
-  received,
-} from './lib/messages.ts'
+import { type Page, askTab } from './background/tab.ts'
+import { type Broadcast, type Request, type SaveItem, answer, imageToken } from './lib/messages.ts'
 import {
   type Folder,
   type Library,
@@ -23,22 +13,9 @@ import {
   placeName,
   placeParams,
 } from './lib/places.ts'
+import { failureText, streamText } from './lib/reasons.ts'
 import { load as loadSettings, save as saveSettings } from './lib/settings.ts'
-
-/** ブラウザでファイルを取得するときの上限。中身をメッセージで Patchouli にわたすので、大きいものは取らない。 */
-const BROWSER_LIMIT = 64 * 1024 * 1024
-
-interface Item {
-  id: string
-  name: string
-}
-
-interface Page {
-  tabId?: number
-  frameId?: number
-  url?: string
-  title?: string
-}
+import { cleanUrl } from './lib/tracking.ts'
 
 interface ItemJob {
   type: 'item'
@@ -129,104 +106,12 @@ native.onEvent((event) => {
   void refreshLabels().catch(() => {})
 })
 
-async function askTab<T>(page: Page, msg: TabRequest): Promise<T> {
-  const tabId = page.tabId
-  if (tabId === undefined) throw new Error('ページが見つかりません')
-  const frameId = page.frameId ?? 0
-  let reply: unknown
-  try {
-    reply = await browser.tabs.sendMessage(tabId, msg, { frameId })
-  } catch {
-    // 拡張機能を入れる前から開いていたページには、まだ読み込まれていない
-    await browser.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['content.js'] })
-    reply = await browser.tabs.sendMessage(tabId, msg, { frameId })
-  }
-  return received<T>(reply)
-}
-
-/** 設定で許可したときだけ、ダウンロード先のサイトの Cookie を Patchouli にわたす。 */
-async function cookieFor(src: string, send: boolean): Promise<string | undefined> {
-  if (!send) return undefined
-  if (!(await browser.permissions.contains({ permissions: ['cookies'] }))) return undefined
-  const list = await browser.cookies.getAll({ url: src })
-  return list.length ? list.map((c) => `${c.name}=${c.value}`).join('; ') : undefined
-}
-
-const dnr = browser.declarativeNetRequest
-/** 前のバックグラウンドが取得の途中で止まると、Referer の規則が残る。片付け終えるまで新しい規則を足さない。 */
-const rulesReady = dnr
-  .getSessionRules()
-  .then((rules) => dnr.updateSessionRules({ removeRuleIds: rules.map((r) => r.id) }))
-  .catch(() => {})
-let nextRule = 1
-
-/** ブラウザの通信で取得する。拡張機能の fetch は Referer を決められないので、取得のあいだだけ規則でページの URL に付け替える。 */
-async function fetchInBrowser(src: string, referer: string | undefined): Promise<Fetched> {
-  if (!referer) return fetchData(src, BROWSER_LIMIT)
-  await rulesReady
-  const id = nextRule++
-  await dnr.updateSessionRules({
-    addRules: [
-      {
-        id,
-        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
-        // urlFilter で意味を持つ文字は、どの文字にも合う * に置き換える
-        condition: { urlFilter: `|${src.replace(/[*^|]/g, '*')}|`, tabIds: [browser.tabs.TAB_ID_NONE] },
-      },
-    ],
-  })
-  try {
-    return await fetchData(src, BROWSER_LIMIT)
-  } finally {
-    await dnr.updateSessionRules({ removeRuleIds: [id] }).catch(() => {})
-  }
-}
-
-/**
- * http と https は、設定に従ってブラウザか Patchouli が取得する。
- * data: と blob: はページの中でしか読めないので、ページで取得してわたす。
- */
-async function importFile(src: string, page: Page, place: Place, tags: string[], fallback: string): Promise<Item> {
-  const web = /^https?:/i.test(src)
-  const referer = page.url && /^https?:/i.test(page.url) ? page.url : undefined
-  const s = await loadSettings()
-  if (web && s.fetchWith === 'patchouli') {
-    const cookie = await cookieFor(src, s.sendCookies)
-    const it = await native.call<Item>('items.importUrl', {
-      url: src,
-      ...placeParams(place),
-      tags,
-      ...(referer && { referer }),
-      ...(cookie && { cookie }),
-    })
-    if (page.url)
-      await native.call('items.update', { library: place.library, ids: [it.id], url: page.url }).catch(() => {})
-    return it
-  }
-  const got: Fetched = web
-    ? await fetchInBrowser(src, referer)
-    : page.tabId === undefined
-      ? await fetchData(src, BROWSER_LIMIT)
-      : await askTab<Fetched>(page, { type: 'fetch', url: src, limit: BROWSER_LIMIT }).catch((e) => ({
-          error: errorText(e),
-        }))
-  if ('tooLarge' in got) throw new Error('ファイルが大きすぎるため保存できません')
-  if ('error' in got) throw new Error(got.error)
-  return native.call<Item>('items.importData', {
-    name: fileName(src, got.mime, fallback),
-    data: got.data,
-    ...placeParams(place),
-    tags,
-    ...(page.url && { url: page.url }),
-  })
-}
-
 const escapeAlt = (s: string) => s.replace(/[[\]\\]/g, '\\$&')
 
 /** 本文を抜き出したノートを作る。取り込む設定の画像・動画・音声は素材として取り込み、ノートに埋め込む。 */
-async function clipMarkdown(job: MarkdownJob, name: string): Promise<Item> {
+async function clipMarkdown(job: MarkdownJob, name: string, signal: AbortSignal | undefined): Promise<Item> {
   const { page, place, tags } = job
-  const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
+  const got = await askTab(page, { type: 'extract' }).catch(() => {
     throw new Error('このページの本文は抽出できません')
   })
   const modes = (await loadSettings()).clipMedia
@@ -235,18 +120,20 @@ async function clipMarkdown(job: MarkdownJob, name: string): Promise<Item> {
     let embed = m.html
     if (modes[m.kind] === 'download') {
       try {
-        const it = await importFile(m.src, page, place, [], m.alt || name)
+        const it = await importFile({ src: m.src, kind: m.kind, page, place, tags: [], fallback: m.alt || name, signal })
         embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
       } catch {
+        signal?.throwIfAborted()
         embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
       }
     }
     body = body.replaceAll(imageToken(i), embed)
   }
+  const url = cleanUrl(page.url)
   return native.call<Item>('notes.create', {
     name: safeName(got.title) || name,
     body,
-    ...(page.url && { url: page.url }),
+    ...(url && { url }),
     ...placeParams(place),
     tags,
   })
@@ -259,28 +146,52 @@ function nameOf(job: Job): string {
   return displayName(item.src, safeName(item.alt || job.page.title || '') || item.kind)
 }
 
-function save(job: Job, name: string): Promise<Item> {
-  if (job.type === 'markdown') return clipMarkdown(job, name)
-  const { item, page, place, tags } = job
-  if (item.kind === 'url') {
-    const title = item.title && item.title.length <= 100 ? safeName(item.title) : ''
-    return native.call<Item>('items.addLink', { url: item.url, ...(title && { name: title }), ...placeParams(place), tags })
-  }
-  return importFile(item.src, page, place, tags, item.alt || page.title || item.kind)
+function addLink(url: string, title: string | undefined, page: Page, place: Place, tags: string[]): Promise<Item> {
+  const name = title && title.length <= 100 ? safeName(title) : ''
+  const pageUrl = cleanUrl(page.url)
+  return native.call<Item>('items.addLink', {
+    url: cleanUrl(url),
+    ...(pageUrl && { page: pageUrl }),
+    ...(name && { name }),
+    ...placeParams(place),
+    tags,
+  })
 }
 
-/** 保存して、結果をコアの Popup で知らせる。 */
-async function run(job: Job): Promise<boolean> {
+/** 保存した項目。stream は配信形式の音声・動画の代わりに、ページの URL を保存したもの。 */
+interface Saved {
+  item: Item
+  stream?: boolean
+}
+
+async function save(job: Job, name: string, signal: AbortSignal | undefined): Promise<Saved> {
+  if (job.type === 'markdown') return { item: await clipMarkdown(job, name, signal) }
+  const { item, page, place, tags } = job
+  if (item.kind === 'url') return { item: await addLink(item.url, item.title, page, place, tags) }
+  try {
+    const fallback = item.alt || page.title || item.kind
+    return { item: await importFile({ src: item.src, kind: item.kind, page, place, tags, fallback, signal }) }
+  } catch (e) {
+    if (!(e instanceof Streaming) || !page.url) throw e
+    return { item: await addLink(page.url, page.title, page, place, tags), stream: true }
+  }
+}
+
+/** 保存して、結果をコアの Popup で知らせる。signal で中止したときは知らせない。 */
+async function run(job: Job, signal?: AbortSignal): Promise<boolean> {
   const name = nameOf(job)
   try {
     if (!job.place.library) throw new Error('既定の保存先が選択されていません')
-    const it = await save(job, name)
+    const { item: it, stream } = await save(job, name, signal)
     const where = await labelOf(job.place)
     const what = job.type === 'markdown' ? `ノート「${it.name}」` : `「${it.name}」`
-    await native.notice('info', where ? `${what}を「${where}」に保存しました` : `${what}を保存しました`)
+    await native.notice(
+      'info',
+      stream ? streamText(name, where) : where ? `${what}を「${where}」に保存しました` : `${what}を保存しました`,
+    )
     return true
   } catch (e) {
-    await native.notice('error', `「${name}」の保存に失敗しました：${errorText(e)}`)
+    if (!signal?.aborted) await native.notice('error', failureText(name, e))
     return false
   }
 }
@@ -353,7 +264,8 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const page: Page = { tabId: tab?.id, frameId: info.frameId, url: info.pageUrl ?? tab?.url, title: tab?.title }
   if (info.menuItemId === 'save-media' && info.srcUrl) {
     const kind = info.mediaType === 'audio' || info.mediaType === 'video' ? info.mediaType : 'image'
-    void run({ type: 'item', item: { kind, src: info.srcUrl }, page, place: s.place, tags: s.tags })
+    const src = (await askTab(page, { type: 'source', src: info.srcUrl }).catch(() => null)) || info.srcUrl
+    void run({ type: 'item', item: { kind, src }, page, place: s.place, tags: s.tags })
   } else if (info.menuItemId === 'save-link' && info.linkUrl) {
     void run({ type: 'item', item: { kind: 'url', url: info.linkUrl, title: info.linkText }, page, place: s.place, tags: s.tags })
   }

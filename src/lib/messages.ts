@@ -1,4 +1,6 @@
+import type { Chunk, Head } from './fetch.ts'
 import type { Library, Place, Places } from './places.ts'
+import type { FailureInfo } from './reasons.ts'
 
 export type ConnState = 'connecting' | 'waiting' | 'connected' | 'offline'
 
@@ -38,10 +40,24 @@ export interface Responses {
   reader: null
 }
 
-/** バックグラウンドから、ページへ送るもの。 */
-export type TabRequest = { type: 'fetch'; url: string; limit: number } | { type: 'extract' } | { type: 'reader' }
+/** バックグラウンドから、ページへ送るもの。fetch・read・cancel はページの中での取得で、id ごとに本文を CHUNK ずつ渡す。 */
+export type TabRequest =
+  | { type: 'fetch'; id: string; url: string; accept?: string }
+  | { type: 'read'; id: string }
+  | { type: 'cancel'; id: string }
+  /** 右クリックした要素が src を表示していれば、保存するファイルの URL */
+  | { type: 'source'; src: string }
+  | { type: 'extract' }
+  | { type: 'reader' }
 
-export type Fetched = { data: string; mime: string } | { tooLarge: true } | { error: string }
+export interface TabResponses {
+  fetch: { head: Head } | { failed: FailureInfo }
+  read: Chunk | { done: true } | { failed: FailureInfo }
+  cancel: null
+  source: string | null
+  extract: Extracted
+  reader: null
+}
 
 export interface Extracted {
   title: string

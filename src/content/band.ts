@@ -2,6 +2,7 @@ import { h, icon, replace } from '../lib/dom.ts'
 import { type Request, type SaveItem, ask } from '../lib/messages.ts'
 import { type Place, iconOfPlace } from '../lib/places.ts'
 import type { Settings, Target } from '../lib/settings.ts'
+import { sourceOf } from '../lib/source.ts'
 import { isOurs, root } from './root.ts'
 
 type Kind = 'image' | 'url'
@@ -21,7 +22,7 @@ function fromElement(e: DragEvent): SaveItem | null {
   const el = e.composedPath().find((n): n is Element => n instanceof Element)
   if (!el) return null
   if (el instanceof HTMLImageElement) {
-    const src = el.currentSrc || el.src
+    const src = sourceOf(el)
     if (src) return { kind: 'image', src, alt: el.alt }
   }
   const a = el.closest<HTMLAnchorElement>('a[href]')
