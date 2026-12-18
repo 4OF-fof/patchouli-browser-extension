@@ -3,7 +3,6 @@ import { setupBand } from './content/band.ts'
 import { setupMedia } from './content/media.ts'
 import { toggleReader } from './content/reader.ts'
 import { removeRoot } from './content/root.ts'
-import { showToast } from './content/toast.ts'
 import { fetchData } from './lib/fetch.ts'
 import { type TabRequest, answer } from './lib/messages.ts'
 import { DEFAULTS, type Settings, load, watch } from './lib/settings.ts'
@@ -36,9 +35,6 @@ async function reply(m: TabRequest): Promise<unknown> {
       return extract(document)
     case 'reader':
       toggleReader()
-      return null
-    case 'toast':
-      showToast(m.toast)
       return null
   }
 }

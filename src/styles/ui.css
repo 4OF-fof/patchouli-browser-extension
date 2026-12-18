@@ -226,6 +226,12 @@ button:disabled {
   color: var(--ink);
   outline: none;
 }
+.menu-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-2);
+}
 
 .tags {
   position: relative;

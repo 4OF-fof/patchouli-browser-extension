@@ -1,6 +1,17 @@
 export interface Place {
+  /** ライブラリの ID。空なら未選択 */
+  library: string
   /** フォルダの ID。null ならライブラリの直下（フォルダなし） */
   folder: string | null
+}
+
+/** Patchouli で許可されたライブラリ。 */
+export interface Library {
+  id: string
+  name: string
+  secret: boolean
+  /** 秘匿ライブラリで、鍵が開かれていない */
+  locked: boolean
 }
 
 export interface Folder {
@@ -10,55 +21,56 @@ export interface Folder {
   parent: string | null
 }
 
-/** Patchouli から受け取った、保存先を選ぶための情報。 */
+/** 1 つのライブラリで保存先を選ぶための情報。 */
 export interface Places {
   folders: Folder[]
   tags: string[]
 }
 
-export const ROOT: Place = { folder: null }
+export const UNSET: Place = { library: '', folder: null }
 
-export const samePlace = (a: Place, b: Place) => (a.folder ?? null) === (b.folder ?? null)
+export const isPlace = (p: unknown): p is Place =>
+  typeof p === 'object' && p !== null && typeof (p as Place).library === 'string' && (p as Place).library !== ''
+
+export const samePlace = (a: Place, b: Place) => a.library === b.library && (a.folder ?? null) === (b.folder ?? null)
 
 /** 直下のフォルダを名前の順に並べる。 */
-export function foldersIn(lib: Places, parent: string | null): Folder[] {
-  return lib.folders.filter((f) => f.parent === parent).toSorted((a, b) => a.name.localeCompare(b.name))
+export function foldersIn(folders: Folder[], parent: string | null): Folder[] {
+  return folders.filter((f) => f.parent === parent).toSorted((a, b) => a.name.localeCompare(b.name))
 }
 
-function folderPath(lib: Places, id: string): Folder[] {
+function folderPath(folders: Folder[], id: string): Folder[] {
   const path: Folder[] = []
-  for (let f = lib.folders.find((x) => x.id === id); f; f = lib.folders.find((x) => x.id === f?.parent)) {
+  for (let f = folders.find((x) => x.id === id); f; f = folders.find((x) => x.id === f?.parent)) {
     path.unshift(f)
     if (path.length > 64) break
   }
   return path
 }
 
-export function exists(lib: Places, p: Place): boolean {
-  return !p.folder || lib.folders.some((f) => f.id === p.folder)
+export function exists(folders: Folder[], p: Place): boolean {
+  return !p.folder || folders.some((f) => f.id === p.folder)
 }
 
-/** 「フォルダ / フォルダ / …」の形の名前。フォルダの一覧がまだ届いていないか、見つからなければ空。 */
-export function placeName(lib: Places | undefined, p: Place): string {
-  if (!p.folder) return 'フォルダなし'
-  if (!lib) return ''
-  return folderPath(lib, p.folder)
-    .map((f) => f.name)
-    .join(' / ')
+/** 「ライブラリ / フォルダ / …」の形の名前。ライブラリやフォルダの一覧から引けなければ空。 */
+export function placeName(library: Library | undefined, folders: Folder[] | undefined, p: Place): string {
+  if (!library) return ''
+  if (!p.folder) return library.name
+  const path = folders ? folderPath(folders, p.folder) : []
+  return path.length ? [library.name, ...path.map((f) => f.name)].join(' / ') : ''
 }
 
-export const iconOfPlace = (p: Place) => (p.folder ? 'folder' : 'none')
+export const iconOfPlace = (p: Place) => (p.folder ? 'folder' : 'library')
 
-/** 帯と設定の一覧に出す名前と、その下に添える種類。 */
-export function describe(lib: Places, p: Place): { name: string; sub: string } {
-  if (!p.folder) return { name: 'フォルダなし', sub: '' }
-  const f = lib.folders.find((x) => x.id === p.folder)
-  if (!f) return { name: 'フォルダ', sub: '' }
-  const parent = f.parent ? lib.folders.find((x) => x.id === f.parent)?.name : undefined
-  return { name: f.name, sub: parent ? `${parent} のフォルダ` : 'フォルダ' }
+/** 帯と設定の一覧に出す名前と、その下に添える置き場。 */
+export function describe(library: Library, folders: Folder[], p: Place): { name: string; sub: string } {
+  const f = p.folder ? folders.find((x) => x.id === p.folder) : undefined
+  if (!f) return { name: library.name, sub: '' }
+  const parent = f.parent ? folders.find((x) => x.id === f.parent)?.name : undefined
+  return { name: f.name, sub: parent ? `${library.name} / ${parent}` : library.name }
 }
 
-/** Patchouli の操作に渡す保存先（ID）。 */
-export function placeParams(p: Place): { folder?: string } {
-  return p.folder ? { folder: p.folder } : {}
+/** Patchouli の操作に渡す保存先。 */
+export function placeParams(p: Place): { library: string; folder?: string } {
+  return p.folder ? { library: p.library, folder: p.folder } : { library: p.library }
 }

@@ -1,8 +1,11 @@
-import { h, icon } from './dom.ts'
-import { type Place, type Places, ROOT, foldersIn, samePlace } from './places.ts'
+import { h, icon, replace } from './dom.ts'
+import { errorText } from './messages.ts'
+import { type Folder, type Library, type Place, type Places, foldersIn, samePlace } from './places.ts'
 
 export interface PlaceMenuOptions {
-  lib: Places
+  libraries: Library[]
+  /** ライブラリのフォルダとタグ。そのライブラリを開いたときに読む */
+  load: (library: string) => Promise<Places>
   anchor: HTMLElement
   current?: Place
   /** 選べない保存先に添える文字。返したものは選べない */
@@ -12,24 +15,22 @@ export interface PlaceMenuOptions {
   /** メニューを置く場所。既定は body */
   container?: ParentNode
   onPick: (p: Place) => void
+  /** 1 段目の最後に置く、ほかのライブラリを許可する操作 */
+  onAllow?: () => void
   onClose?: () => void
 }
 
 interface Row {
   place: Place
   label: string
+  /** 下の階層がある */
   sub: boolean
+  /** ライブラリの行。選ぶのではなく、中のフォルダを開く */
+  library?: Library
 }
 
 const GAP = 4
 const EDGE = 8
-
-function rowsOf(lib: Places, parent?: Place): Row[] {
-  const rows = foldersIn(lib, parent?.folder ?? null).map(
-    (f): Row => ({ place: { folder: f.id }, label: f.name, sub: foldersIn(lib, f.id).length > 0 }),
-  )
-  return parent ? rows : [{ place: ROOT, label: 'フォルダなし', sub: false }, ...rows]
-}
 
 function placeAt(menu: HTMLElement, x: number, y: number) {
   menu.style.left = '0px'
@@ -42,73 +43,22 @@ function placeAt(menu: HTMLElement, x: number, y: number) {
 
 const rowsIn = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLButtonElement>(':scope > .menu-row')]
 
-export interface ChoiceMenuOptions {
-  anchor: HTMLElement
-  choices: { value: string; label: string }[]
-  current?: string
-  /** 選べるものがないときに出す文 */
-  empty: string
-  onPick: (value: string) => void
+function folderRows(library: string, folders: Folder[], parent: string | null): Row[] {
+  const rows = foldersIn(folders, parent).map(
+    (f): Row => ({ place: { library, folder: f.id }, label: f.name, sub: foldersIn(folders, f.id).length > 0 }),
+  )
+  return parent ? rows : [{ place: { library, folder: null }, label: 'フォルダなし', sub: false }, ...rows]
 }
 
-/** 1 段だけのメニューを開く。閉じる関数を返す。 */
-export function openChoiceMenu(o: ChoiceMenuOptions): () => void {
-  const layer = h('div', { class: 'menu-layer' })
-  document.body.append(layer)
-  let closed = false
-  const close = () => {
-    if (closed) return
-    closed = true
-    layer.remove()
-    removeEventListener('blur', close)
-    o.anchor.focus()
-  }
-  layer.addEventListener('pointerdown', (e) => {
-    if (e.target === layer) close()
-  })
-  addEventListener('blur', close)
+const note = (text: string) => h('div', { class: 'menu-row', 'aria-disabled': 'true' }, h('span', { class: 'menu-label' }, text))
 
-  const menu = h('div', { class: 'menu', role: 'menu' })
-  for (const c of o.choices) {
-    const row = h(
-      'button',
-      { type: 'button', class: 'menu-row', role: 'menuitem' },
-      h('span', { class: 'menu-label' }, c.label),
-      c.value === o.current ? icon('check', 14, { class: 'menu-check', stroke: 2 }) : null,
-    )
-    row.addEventListener('click', () => {
-      close()
-      o.onPick(c.value)
-    })
-    menu.append(row)
-  }
-  if (!o.choices.length) menu.append(h('div', { class: 'menu-row', 'aria-disabled': 'true' }, o.empty))
-  layer.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-      return
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const rows = rowsIn(menu)
-    const at = rows.indexOf(e.target as HTMLButtonElement)
-    const next = e.key === 'ArrowDown' ? at + 1 : at - 1
-    rows[(next + rows.length) % rows.length]?.focus()
-  })
-  layer.append(menu)
-  const a = o.anchor.getBoundingClientRect()
-  placeAt(menu, a.left, a.bottom + GAP)
-  rowsIn(menu)[0]?.focus()
-  return close
-}
-
-/** 保存先を選ぶメニューを開く。閉じる関数を返す。 */
+/** 保存先を選ぶメニューを開く。許可されたライブラリが 2 つ以上なら、1 段目にライブラリを並べる。閉じる関数を返す。 */
 export function openPlaceMenu(o: PlaceMenuOptions): () => void {
   const layer = h('div', { class: 'menu-layer' })
   const container = o.container ?? document.body
   container.append(layer)
   const open: HTMLElement[] = []
+  const loaded = new Map<string, Promise<Places>>()
   let closed = false
 
   const close = () => {
@@ -133,69 +83,137 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
     while (open.length > level) open.pop()?.remove()
   }
 
+  const placesOf = (library: string) => {
+    let p = loaded.get(library)
+    if (!p) {
+      p = o.load(library)
+      loaded.set(library, p)
+      p.catch(() => loaded.delete(library))
+    }
+    return p
+  }
+
+  async function rowsFor(parent: Row | undefined): Promise<Row[]> {
+    if (parent) {
+      const { library, folder } = parent.place
+      return folderRows(library, (await placesOf(library)).folders, parent.library ? null : folder)
+    }
+    const [only, ...rest] = o.libraries
+    if (only && !rest.length) return folderRows(only.id, (await placesOf(only.id)).folders, null)
+    return o.libraries.map((l) => ({ place: { library: l.id, folder: null }, label: l.name, sub: true, library: l }))
+  }
+
+  /** 階層の行を読み込みながら出す。読み終えたら fill で行を並べる。 */
+  function load(menu: HTMLElement, parent: Row | undefined, fill: (rows: Row[]) => void) {
+    const waiting = note('読み込んでいます')
+    menu.append(waiting)
+    rowsFor(parent).then(
+      (rows) => {
+        if (!menu.isConnected) return
+        waiting.remove()
+        if (!rows.length) menu.append(note('許可されたライブラリがありません'))
+        fill(rows)
+        if (!parent && o.onAllow) {
+          const allow = h(
+            'button',
+            { type: 'button', class: 'menu-row', role: 'menuitem' },
+            h('span', { class: 'menu-icon' }),
+            h('span', { class: 'menu-label' }, 'ほかのライブラリを許可'),
+          )
+          const onAllow = o.onAllow
+          allow.addEventListener('click', () => {
+            close()
+            onAllow()
+          })
+          menu.append(h('div', { class: 'menu-sep', role: 'separator' }), allow)
+        }
+      },
+      (e: unknown) => {
+        if (menu.isConnected) replace(menu, note(`読み込みに失敗しました：${errorText(e)}`))
+      },
+    )
+  }
+
   const trailing = (r: Row, disabled: string | undefined) => {
     if (disabled) return h('span', { class: 'menu-badge' }, disabled)
-    if (o.current && samePlace(o.current, r.place)) return icon('check', 14, { class: 'menu-check', stroke: 2 })
-    return null
+    if (r.library?.locked) return icon('lock', 14, { class: 'menu-chevron', stroke: 2 })
+    const here = o.current && (r.library ? o.current.library === r.library.id : samePlace(o.current, r.place))
+    return here ? icon('check', 14, { class: 'menu-check', stroke: 2 }) : null
   }
 
   const rowIcon = (r: Row) =>
-    r.place.folder ? icon('folder', 14, { class: 'menu-icon', stroke: 2 }) : h('span', { class: 'menu-icon' })
+    r.library
+      ? icon('library', 14, { class: 'menu-icon', stroke: 2 })
+      : r.place.folder
+        ? icon('folder', 14, { class: 'menu-icon', stroke: 2 })
+        : h('span', { class: 'menu-icon' })
 
-  function cascade(level: number, parent: Place | undefined, x: number, y: number) {
+  function cascade(level: number, parent: Row | undefined, position: (menu: HTMLElement) => void, focus: boolean) {
     trimTo(level)
     const menu = h('div', { class: 'menu', role: 'menu' })
-    for (const r of rowsOf(o.lib, parent)) {
-      const disabled = o.disabledLabel?.(r.place)
-      const row = h(
-        'button',
-        {
-          type: 'button',
-          class: 'menu-row',
-          role: 'menuitem',
-          'aria-disabled': disabled ? 'true' : undefined,
-          'aria-haspopup': r.sub ? 'menu' : undefined,
-        },
-        rowIcon(r),
-        h('span', { class: 'menu-label' }, r.label),
-        trailing(r, disabled),
-        r.sub && icon('chevronRight', 14, { class: 'menu-chevron', stroke: 2 }),
-      )
-      const openSub = () => {
-        const rr = row.getBoundingClientRect()
-        const mr = menu.getBoundingClientRect()
-        cascade(level + 1, r.place, rr.right + GAP, rr.top - GAP - 1)
-        const sub = open[level + 1]
-        if (!sub) return
-        const sr = sub.getBoundingClientRect()
-        if (rr.right + GAP + sr.width > innerWidth - EDGE) placeAt(sub, mr.left - GAP - sr.width, rr.top - GAP - 1)
-      }
-      row.addEventListener('pointerenter', () => {
-        for (const x of rowsIn(menu)) x.classList.toggle('open', x === row && r.sub)
-        if (r.sub) openSub()
-        else trimTo(level + 1)
-      })
-      row.addEventListener('click', () => {
-        if (!disabled) pick(r.place)
-      })
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight' && r.sub) {
-          e.preventDefault()
-          row.classList.add('open')
-          openSub()
-          const sub = open[level + 1]
-          if (sub) rowsIn(sub)[0]?.focus()
-        } else if (e.key === 'ArrowLeft' && level > 0) {
-          e.preventDefault()
-          trimTo(level)
-          open[level - 1]?.querySelector<HTMLButtonElement>('.menu-row.open')?.focus()
-        }
-      })
-      menu.append(row)
-    }
     layer.append(menu)
     open.push(menu)
-    placeAt(menu, x, y)
+    position(menu)
+    load(menu, parent, (rows) => {
+      for (const r of rows) {
+        const disabled = r.library ? undefined : o.disabledLabel?.(r.place)
+        const row = h(
+          'button',
+          {
+            type: 'button',
+            class: 'menu-row',
+            role: 'menuitem',
+            'aria-disabled': disabled ? 'true' : undefined,
+            'aria-haspopup': r.sub ? 'menu' : undefined,
+          },
+          rowIcon(r),
+          h('span', { class: 'menu-label' }, r.label),
+          trailing(r, disabled),
+          r.sub && icon('chevronRight', 14, { class: 'menu-chevron', stroke: 2 }),
+        )
+        const openSub = (focusSub: boolean) => {
+          for (const x of rowsIn(menu)) x.classList.toggle('open', x === row)
+          const rr = row.getBoundingClientRect()
+          const mr = menu.getBoundingClientRect()
+          cascade(
+            level + 1,
+            r,
+            (sub) => {
+              const right = rr.right + GAP
+              const w = sub.getBoundingClientRect().width
+              placeAt(sub, right + w > innerWidth - EDGE ? mr.left - GAP - w : right, rr.top - GAP - 1)
+            },
+            focusSub,
+          )
+        }
+        // 鍵の開いていない秘匿ライブラリは、開くとコアがロックの解除を求めるので、カーソルを合わせただけでは開かない
+        row.addEventListener('pointerenter', () => {
+          if (r.sub && !r.library?.locked) {
+            openSub(false)
+            return
+          }
+          for (const x of rowsIn(menu)) x.classList.remove('open')
+          trimTo(level + 1)
+        })
+        row.addEventListener('click', () => {
+          if (r.library) openSub(true)
+          else if (!disabled) pick(r.place)
+        })
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight' && r.sub) {
+            e.preventDefault()
+            openSub(true)
+          } else if (e.key === 'ArrowLeft' && level > 0) {
+            e.preventDefault()
+            trimTo(level)
+            open[level - 1]?.querySelector<HTMLButtonElement>('.menu-row.open')?.focus()
+          }
+        })
+        menu.append(row)
+      }
+      position(menu)
+      if (focus) rowsIn(menu)[0]?.focus()
+    })
   }
 
   function drill(stack: Row[]) {
@@ -212,42 +230,51 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
       back.addEventListener('click', () => drill(stack.slice(0, -1)))
       menu.append(back)
     }
-    for (const r of rowsOf(o.lib, parent?.place)) {
-      const disabled = o.disabledLabel?.(r.place)
-      const row = h(
-        'button',
-        { type: 'button', class: 'menu-row', role: 'menuitem', 'aria-disabled': disabled ? 'true' : undefined },
-        rowIcon(r),
-        h('span', { class: 'menu-label' }, r.label),
-        trailing(r, disabled),
-      )
-      row.addEventListener('click', () => {
-        if (!disabled) pick(r.place)
-      })
-      if (!r.sub) {
-        menu.append(row)
-        continue
-      }
-      const more = h(
-        'button',
-        { type: 'button', class: 'menu-more', 'aria-label': `「${r.label}」のサブフォルダを表示` },
-        icon('chevronRight', 14, { stroke: 2 }),
-      )
-      more.addEventListener('click', () => drill([...stack, r]))
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight') {
-          e.preventDefault()
-          drill([...stack, r])
-        }
-      })
-      menu.append(h('div', { class: 'menu-split' }, row, more))
-    }
     layer.append(menu)
     open.push(menu)
     const a = o.anchor.getBoundingClientRect()
     placeAt(menu, a.left, a.bottom + GAP)
-    const first = menu.querySelector<HTMLButtonElement>('.menu-row')
-    first?.focus()
+    menu.querySelector<HTMLButtonElement>('.menu-row')?.focus()
+    load(menu, parent, (rows) => {
+      for (const r of rows) {
+        const disabled = r.library ? undefined : o.disabledLabel?.(r.place)
+        const row = h(
+          'button',
+          { type: 'button', class: 'menu-row', role: 'menuitem', 'aria-disabled': disabled ? 'true' : undefined },
+          rowIcon(r),
+          h('span', { class: 'menu-label' }, r.label),
+          trailing(r, disabled),
+          r.library && icon('chevronRight', 14, { class: 'menu-chevron', stroke: 2 }),
+        )
+        if (r.library) {
+          row.addEventListener('click', () => drill([...stack, r]))
+          menu.append(row)
+          continue
+        }
+        row.addEventListener('click', () => {
+          if (!disabled) pick(r.place)
+        })
+        if (!r.sub) {
+          menu.append(row)
+          continue
+        }
+        const more = h(
+          'button',
+          { type: 'button', class: 'menu-more', 'aria-label': `「${r.label}」のサブフォルダを表示` },
+          icon('chevronRight', 14, { stroke: 2 }),
+        )
+        more.addEventListener('click', () => drill([...stack, r]))
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            drill([...stack, r])
+          }
+        })
+        menu.append(h('div', { class: 'menu-split' }, row, more))
+      }
+      placeAt(menu, a.left, a.bottom + GAP)
+      menu.querySelector<HTMLButtonElement>(parent ? '.menu-row:not(.menu-back)' : '.menu-row')?.focus()
+    })
   }
 
   layer.addEventListener('keydown', (e) => {
@@ -260,7 +287,7 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
     const menu = (e.target as HTMLElement).closest<HTMLElement>('.menu')
     if (!menu) return
     e.preventDefault()
-    const rows = [...menu.querySelectorAll<HTMLButtonElement>('.menu-row')]
+    const rows = [...menu.querySelectorAll<HTMLButtonElement>('button.menu-row')]
     const at = rows.indexOf(e.target as HTMLButtonElement)
     const next = e.key === 'ArrowDown' ? at + 1 : at - 1
     rows[(next + rows.length) % rows.length]?.focus()
@@ -268,8 +295,7 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
 
   if (o.mode === 'cascade') {
     const a = o.anchor.getBoundingClientRect()
-    cascade(0, undefined, a.left, a.bottom + GAP)
-    open[0] && rowsIn(open[0])[0]?.focus()
+    cascade(0, undefined, (m) => placeAt(m, a.left, a.bottom + GAP), true)
   } else {
     drill([])
   }

@@ -1,7 +1,7 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
 import { openPlaceMenu } from './lib/menu.ts'
-import { type Place, type Places, iconOfPlace, placeName } from './lib/places.ts'
+import { type Library, type Place, type Places, iconOfPlace, placeName, samePlace } from './lib/places.ts'
 import { load as loadSettings } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
@@ -18,8 +18,15 @@ async function main() {
   const settings = await loadSettings()
   let place: Place = settings.place
   let tags = [...settings.tags]
-  let lib: Places | undefined
+  let libraries: Library[] | undefined
+  const places = new Map<string, Places>()
   let status: Status = { state: 'connecting' }
+
+  const loadPlaces = async (library: string) => {
+    const p = await ask({ type: 'places', library })
+    places.set(library, p)
+    return p
+  }
 
   const saveable = !!tab?.id && /^https?:/i.test(tab.url ?? '')
 
@@ -55,9 +62,10 @@ async function main() {
     icon('chevronDown', 14, { stroke: 2 }),
   )
   placeBtn.addEventListener('click', () => {
-    if (!lib) return
+    if (!libraries) return
     openPlaceMenu({
-      lib,
+      libraries,
+      load: loadPlaces,
       anchor: placeBtn,
       current: place,
       mode: 'drill',
@@ -65,18 +73,28 @@ async function main() {
         place = p
         renderPlace()
       },
+      onAllow: () => {
+        ask({ type: 'allow-libraries' }).then(
+          () => window.close(),
+          (e: unknown) => renderError(errorText(e), 'Patchouli の表示に失敗しました'),
+        )
+      },
     })
   })
   const renderPlace = () => {
+    const library = libraries?.find((l) => l.id === place.library)
+    const name = placeName(library, places.get(place.library)?.folders, place)
     replace(placeIcon, icon(iconOfPlace(place), 14, { stroke: 2 }))
-    placeValue.textContent = placeName(lib, place) || settings.placeLabel
-    placeBtn.disabled = !lib
+    placeValue.textContent =
+      name || (!place.library ? '未選択' : samePlace(place, settings.place) ? settings.placeLabel : '')
+    placeBtn.disabled = !libraries
+    renderActions()
   }
 
   const tagsField = tagField({
     value: tags,
     variant: 'chips',
-    suggestions: () => lib?.tags ?? [],
+    suggestions: () => places.get(place.library)?.tags ?? [],
     onChange: (t) => {
       tags = t
     },
@@ -154,13 +172,17 @@ async function main() {
     )
   }
 
+  function renderActions() {
+    const ready = status.state === 'connected' && !!place.library && saveable
+    urlCard.disabled = !ready
+    mdCard.disabled = !ready
+  }
+
   function renderStatus() {
     const s = status.state
     dot.style.background = STATE_COLOR[s]
     stateLabel.textContent = STATE_LABEL[s]
-    const ready = s === 'connected'
-    urlCard.disabled = !ready || !saveable
-    mdCard.disabled = !ready || !saveable
+    renderActions()
     openBtn.disabled = s === 'offline' && !!status.unregistered
     actions.hidden = s === 'waiting' || s === 'offline'
     if (s === 'waiting') {
@@ -189,25 +211,32 @@ async function main() {
     }
   }
 
-  const loadPlaces = async () => {
+  /** 保存先のライブラリのフォルダとタグも読む。鍵の開いていない秘匿ライブラリは、ロックの解除を求めることになるので読まない。 */
+  const loadLibraries = async () => {
     try {
-      lib = await ask({ type: 'places' })
+      libraries = await ask({ type: 'libraries' })
     } catch {
-      lib = undefined
+      libraries = undefined
     }
     renderPlace()
+    const library = libraries?.find((l) => l.id === place.library)
+    if (library && !library.locked && !places.has(library.id)) {
+      await loadPlaces(library.id).catch(() => {})
+      renderPlace()
+    }
   }
 
   const onStatus = (s: Status) => {
     const was = status.state
     status = s
     renderStatus()
-    if (s.state === 'connected' && (was !== 'connected' || !lib)) void loadPlaces()
+    if (s.state === 'connected' && (was !== 'connected' || !libraries)) void loadLibraries()
   }
 
   browser.runtime.onMessage.addListener((msg: unknown) => {
     const m = msg as Broadcast
     if (m?.type === 'status-changed') onStatus(m.status)
+    else if (m?.type === 'libraries-changed') void loadLibraries()
   })
 
   renderPlace()

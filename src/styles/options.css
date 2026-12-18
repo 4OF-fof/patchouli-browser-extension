@@ -20,14 +20,6 @@ body {
   font-weight: 600;
   color: var(--muted);
 }
-.section-title-tight {
-  margin-bottom: 2px;
-}
-.section-desc {
-  margin: 0 0 8px;
-  font-size: var(--fs-meta);
-  color: var(--muted);
-}
 .row {
   min-height: 56px;
   display: flex;

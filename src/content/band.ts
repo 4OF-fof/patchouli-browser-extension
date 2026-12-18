@@ -6,7 +6,7 @@ import { isOurs, root } from './root.ts'
 
 type Kind = 'image' | 'url'
 
-/** ドロップしてから帯を閉じるまで。保存の進み具合はトーストが引き継ぐ。 */
+/** ドロップしてから帯を閉じるまで。保存の結果は Patchouli が知らせる。 */
 const SAVING_FOR = 900
 
 const kindOf = (item: SaveItem): Kind => (item.kind === 'url' ? 'url' : 'image')
@@ -122,7 +122,7 @@ export function setupBand(get: () => Settings, signal: AbortSignal) {
         icon('spinner', target ? 20 : 24, { stroke: 1.5 }),
         h('div', { class: 'zone-name' }, '保存しています'),
       )
-      const place: Place | undefined = target ? { folder: target.folder } : undefined
+      const place: Place | undefined = target ? { library: target.library, folder: target.folder } : undefined
       const req: Request = { type: 'save', item, target: place }
       ask(req).catch(() => {})
       clearTimeout(hideTimer)

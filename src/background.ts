@@ -8,27 +8,29 @@ import {
   type Request,
   type SaveItem,
   type TabRequest,
-  type Toast,
   answer,
   errorText,
   imageToken,
   received,
 } from './lib/messages.ts'
-import { type Folder, type Place, type Places, describe, exists, placeName, placeParams } from './lib/places.ts'
-import { load as loadSettings, save as saveSettings, watch as watchSettings } from './lib/settings.ts'
+import {
+  type Folder,
+  type Library,
+  type Place,
+  type Places,
+  describe,
+  exists,
+  placeName,
+  placeParams,
+} from './lib/places.ts'
+import { load as loadSettings, save as saveSettings } from './lib/settings.ts'
 
 /** ブラウザでファイルを取得するときの上限。中身をメッセージで Patchouli にわたすので、大きいものは取らない。 */
 const BROWSER_LIMIT = 64 * 1024 * 1024
-/** 再試行できるように覚えておく保存の件数。 */
-const MAX_JOBS = 20
-const JOBS = 'jobs'
 
 interface Item {
   id: string
   name: string
-  /** フォルダの ID。ライブラリの直下なら null */
-  folder: string | null
-  tags: string[]
 }
 
 interface Page {
@@ -38,97 +40,22 @@ interface Page {
   title?: string
 }
 
-interface Dest {
-  place: Place
-  /** 同じ名前の削除済みを、完全に削除してから保存する */
-  purge?: boolean
-}
-
-interface ItemJob extends Dest {
+interface ItemJob {
   type: 'item'
   item: SaveItem
   page: Page
+  place: Place
   tags: string[]
 }
 
-interface MarkdownJob extends Dest {
+interface MarkdownJob {
   type: 'markdown'
   page: Page
+  place: Place
   tags: string[]
 }
 
-/** 保存するものと保存先。Chrome は使っていないあいだバックグラウンドを止めて変数を捨てるので、再試行に使うものは storage.session に覚えておく。 */
 type Job = ItemJob | MarkdownJob
-
-type Show = (t: Omit<Toast, 'key'>) => Promise<void>
-
-const saved = (it: Item): Pick<Toast, 'id' | 'link' | 'name' | 'place' | 'tags'> => ({
-  id: it.id,
-  link: native.itemLink(it.id),
-  name: it.name,
-  place: { folder: it.folder },
-  tags: it.tags,
-})
-
-const failed = (e: unknown): Pick<Toast, 'state' | 'error' | 'trashed'> => ({
-  state: 'failed',
-  error: errorText(e),
-  trashed: e instanceof native.Trashed,
-})
-
-const destParams = (d: Dest) => ({ ...placeParams(d.place), ...(d.purge && { purgeTrashed: true }) })
-
-let remembering = Promise.resolve()
-
-function remember(key: string, job: Job) {
-  remembering = remembering
-    .then(async () => {
-      const got = await browser.storage.session.get(JOBS)
-      const jobs: [string, Job][] = [...((got[JOBS] as [string, Job][] | undefined) ?? []), [key, job]]
-      await browser.storage.session.set({ [JOBS]: jobs.slice(-MAX_JOBS) })
-    })
-    .catch(() => {})
-}
-
-async function remembered(key: string): Promise<Job | undefined> {
-  await remembering
-  const got = await browser.storage.session.get(JOBS)
-  return (got[JOBS] as [string, Job][] | undefined)?.find(([k]) => k === key)?.[1]
-}
-
-/** 保存を始めたタブにトーストを出しながら保存する。 */
-function run(key: string, job: Job): Promise<boolean> {
-  const tabId = job.page.tabId
-  const show: Show = (t) =>
-    tabId === undefined
-      ? Promise.resolve()
-      : askTab({ tabId, frameId: 0 }, { type: 'toast', toast: { key, ...t } }).then(
-          () => {},
-          () => {},
-        )
-  return job.type === 'item' ? saveItem(show, job) : clipMarkdown(show, job)
-}
-
-function start(job: Job): Promise<boolean> {
-  const key = crypto.randomUUID()
-  remember(key, job)
-  return run(key, job)
-}
-
-native.onStatus((status) => {
-  const msg: Broadcast = { type: 'status-changed', status }
-  browser.runtime.sendMessage(msg).catch(() => {})
-})
-
-let chosenLibrary: string | undefined
-void loadSettings().then((s) => {
-  chosenLibrary ??= s.library
-})
-watchSettings((s) => {
-  if (chosenLibrary === s.library) return
-  chosenLibrary = s.library
-  native.reconnect()
-})
 
 const hostOf = (url: string | undefined) => {
   try {
@@ -137,6 +64,70 @@ const hostOf = (url: string | undefined) => {
     return ''
   }
 }
+
+async function libraries(): Promise<Library[]> {
+  const list = await native.call<Library[]>('libraries.list')
+  return list.map(({ id, name, secret, locked }) => ({ id, name, secret, locked }))
+}
+
+async function folders(library: string): Promise<Folder[]> {
+  return (await native.call<{ folders: Folder[] }>('folders.list', { library })).folders
+}
+
+async function places(library: string): Promise<Places> {
+  const [f, t] = await Promise.all([folders(library), native.call<{ tag: string }[]>('tags.list', { library })])
+  return { folders: f, tags: t.map((x) => x.tag) }
+}
+
+/** 既定の保存先と帯の登録先の表示名を、ライブラリとフォルダの今の名前に合わせる。鍵の開いていない秘匿ライブラリは読まない。 */
+async function refreshLabels() {
+  const libs = await libraries()
+  const s = await loadSettings()
+  const loaded = new Map<string, Folder[]>()
+  for (const id of new Set([s.place, ...s.targets].filter((p) => p.folder).map((p) => p.library))) {
+    if (!libs.some((l) => l.id === id && !l.locked)) continue
+    const f = await folders(id).catch(() => undefined)
+    if (f) loaded.set(id, f)
+  }
+  const known = (p: Place) => {
+    const lib = libs.find((l) => l.id === p.library)
+    const f = loaded.get(p.library) ?? []
+    return lib && exists(f, p) ? { lib, f } : undefined
+  }
+  let changed = false
+  const targets = s.targets.map((t) => {
+    const k = known(t)
+    if (!k) return t
+    const d = describe(k.lib, k.f, t)
+    if (d.name === t.name && d.sub === t.sub) return t
+    changed = true
+    return { ...t, ...d }
+  })
+  const k = known(s.place)
+  const placeLabel = k ? placeName(k.lib, k.f, s.place) : s.placeLabel
+  if (changed || placeLabel !== s.placeLabel) await saveSettings({ targets, placeLabel })
+}
+
+async function labelOf(p: Place): Promise<string> {
+  const lib = (await libraries().catch(() => [])).find((l) => l.id === p.library)
+  const f = p.folder ? await folders(p.library).catch(() => undefined) : undefined
+  return placeName(lib, f, p)
+}
+
+function broadcast(msg: Broadcast) {
+  browser.runtime.sendMessage(msg).catch(() => {})
+}
+
+native.onStatus((status) => {
+  broadcast({ type: 'status-changed', status })
+  if (status.state === 'connected') void refreshLabels().catch(() => {})
+})
+
+native.onEvent((event) => {
+  if (event !== 'libraries.changed') return
+  broadcast({ type: 'libraries-changed' })
+  void refreshLabels().catch(() => {})
+})
 
 async function askTab<T>(page: Page, msg: TabRequest): Promise<T> {
   const tabId = page.tabId
@@ -195,7 +186,7 @@ async function fetchInBrowser(src: string, referer: string | undefined): Promise
  * http と https は、設定に従ってブラウザか Patchouli が取得する。
  * data: と blob: はページの中でしか読めないので、ページで取得してわたす。
  */
-async function importFile(src: string, page: Page, dest: Dest, tags: string[], fallback: string): Promise<Item> {
+async function importFile(src: string, page: Page, place: Place, tags: string[], fallback: string): Promise<Item> {
   const web = /^https?:/i.test(src)
   const referer = page.url && /^https?:/i.test(page.url) ? page.url : undefined
   const s = await loadSettings()
@@ -203,12 +194,13 @@ async function importFile(src: string, page: Page, dest: Dest, tags: string[], f
     const cookie = await cookieFor(src, s.sendCookies)
     const it = await native.call<Item>('items.importUrl', {
       url: src,
-      ...destParams(dest),
+      ...placeParams(place),
       tags,
       ...(referer && { referer }),
       ...(cookie && { cookie }),
     })
-    if (page.url) await native.call('items.update', { ids: [it.id], url: page.url }).catch(() => {})
+    if (page.url)
+      await native.call('items.update', { library: place.library, ids: [it.id], url: page.url }).catch(() => {})
     return it
   }
   const got: Fetched = web
@@ -223,109 +215,74 @@ async function importFile(src: string, page: Page, dest: Dest, tags: string[], f
   return native.call<Item>('items.importData', {
     name: fileName(src, got.mime, fallback),
     data: got.data,
-    ...destParams(dest),
+    ...placeParams(place),
     tags,
     ...(page.url && { url: page.url }),
   })
 }
 
-async function saveLink(show: Show, url: string, title: string | undefined, dest: Dest, tags: string[]) {
-  const name = title && title.length <= 100 ? safeName(title) : ''
-  const label = name || hostOf(url) || url
-  await show({ state: 'saving', kind: 'url', name: label })
-  try {
-    const it = await native.call<Item>('items.addLink', { url, ...(name && { name }), ...destParams(dest), tags })
-    await show({ state: 'saved', kind: 'url', ...saved(it) })
-    return true
-  } catch (e) {
-    await show({ kind: 'url', name: label, ...failed(e) })
-    return false
-  }
-}
-
-async function saveItem(show: Show, job: ItemJob): Promise<boolean> {
-  const { item, page, tags } = job
-  if (item.kind === 'url') return saveLink(show, item.url, item.title, job, tags)
-  const fallback = item.alt || page.title || item.kind
-  const name = displayName(item.src, safeName(fallback) || item.kind)
-  const thumb = item.kind === 'image' && /^https?:/i.test(item.src) ? item.src : undefined
-  await show({ state: 'saving', kind: item.kind, name, thumb })
-  try {
-    const it = await importFile(item.src, page, job, tags, fallback)
-    await show({ state: 'saved', kind: item.kind, thumb, ...saved(it) })
-    return true
-  } catch (e) {
-    await show({ kind: item.kind, name, thumb, ...failed(e) })
-    return false
-  }
-}
-
 const escapeAlt = (s: string) => s.replace(/[[\]\\]/g, '\\$&')
 
-async function clipMarkdown(show: Show, job: MarkdownJob): Promise<boolean> {
+/** 本文を抜き出したノートを作る。取り込む設定の画像・動画・音声は素材として取り込み、ノートに埋め込む。 */
+async function clipMarkdown(job: MarkdownJob, name: string): Promise<Item> {
   const { page, place, tags } = job
-  const name = safeName(page.title ?? '') || hostOf(page.url) || 'ノート'
-  await show({ state: 'saving', kind: 'note', name })
-  try {
-    const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
-      throw new Error('このページの本文は抽出できません')
-    })
-    const modes = (await loadSettings()).clipMedia
-    let body = got.markdown
-    const attached: string[] = []
-    const downloads = got.media.filter((m) => modes[m.kind] === 'download')
-    let done = 0
-    for (const [i, m] of got.media.entries()) {
-      let embed = m.html
-      if (modes[m.kind] === 'download') {
-        await show({ state: 'saving', kind: 'note', name, done: done++, total: downloads.length })
-        try {
-          const it = await importFile(m.src, page, { place }, [], m.alt || name)
-          attached.push(it.id)
-          embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
-        } catch {
-          embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
-        }
+  const got = await askTab<Extracted>(page, { type: 'extract' }).catch(() => {
+    throw new Error('このページの本文は抽出できません')
+  })
+  const modes = (await loadSettings()).clipMedia
+  let body = got.markdown
+  for (const [i, m] of got.media.entries()) {
+    let embed = m.html
+    if (modes[m.kind] === 'download') {
+      try {
+        const it = await importFile(m.src, page, place, [], m.alt || name)
+        embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
+      } catch {
+        embed = m.kind === 'image' ? `![${escapeAlt(m.alt)}](<${m.src}>)` : m.html
       }
-      body = body.replaceAll(imageToken(i), embed)
     }
-    const note = await native.call<Item>('notes.create', {
-      name: safeName(got.title) || name,
-      body,
-      ...(page.url && { url: page.url }),
-      ...destParams(job),
-      tags,
-    })
-    await show({ state: 'saved', kind: 'note', ...saved(note), attached })
+    body = body.replaceAll(imageToken(i), embed)
+  }
+  return native.call<Item>('notes.create', {
+    name: safeName(got.title) || name,
+    body,
+    ...(page.url && { url: page.url }),
+    ...placeParams(place),
+    tags,
+  })
+}
+
+function nameOf(job: Job): string {
+  if (job.type === 'markdown') return safeName(job.page.title ?? '') || hostOf(job.page.url) || 'ノート'
+  const { item } = job
+  if (item.kind === 'url') return (item.title && item.title.length <= 100 && safeName(item.title)) || hostOf(item.url) || item.url
+  return displayName(item.src, safeName(item.alt || job.page.title || '') || item.kind)
+}
+
+function save(job: Job, name: string): Promise<Item> {
+  if (job.type === 'markdown') return clipMarkdown(job, name)
+  const { item, page, place, tags } = job
+  if (item.kind === 'url') {
+    const title = item.title && item.title.length <= 100 ? safeName(item.title) : ''
+    return native.call<Item>('items.addLink', { url: item.url, ...(title && { name: title }), ...placeParams(place), tags })
+  }
+  return importFile(item.src, page, place, tags, item.alt || page.title || item.kind)
+}
+
+/** 保存して、結果をコアの Popup で知らせる。 */
+async function run(job: Job): Promise<boolean> {
+  const name = nameOf(job)
+  try {
+    if (!job.place.library) throw new Error('既定の保存先が選択されていません')
+    const it = await save(job, name)
+    const where = await labelOf(job.place)
+    const what = job.type === 'markdown' ? `ノート「${it.name}」` : `「${it.name}」`
+    await native.notice('info', where ? `${what}を「${where}」に保存しました` : `${what}を保存しました`)
     return true
   } catch (e) {
-    await show({ kind: 'note', name, ...failed(e) })
+    await native.notice('error', `「${name}」の保存に失敗しました：${errorText(e)}`)
     return false
   }
-}
-
-async function refreshTargets(lib: Places) {
-  const s = await loadSettings()
-  let changed = false
-  const targets = s.targets.map((t) => {
-    if (!exists(lib, t)) return t
-    const d = describe(lib, t)
-    if (d.name === t.name && d.sub === t.sub) return t
-    changed = true
-    return { ...t, ...d }
-  })
-  const placeLabel = exists(lib, s.place) ? placeName(lib, s.place) : s.placeLabel
-  if (changed || placeLabel !== s.placeLabel) await saveSettings({ targets, placeLabel })
-}
-
-async function places(): Promise<Places> {
-  const [f, t] = await Promise.all([
-    native.call<{ folders: Folder[] }>('folders.list'),
-    native.call<{ tag: string }[]>('tags.list'),
-  ])
-  const lib: Places = { folders: f.folders, tags: t.map((x) => x.tag) }
-  void refreshTargets(lib)
-  return lib
 }
 
 async function handle(msg: Request, sender: browser.runtime.MessageSender): Promise<unknown> {
@@ -333,24 +290,16 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'status':
       native.open().catch(() => {})
       return native.current()
-    case 'places':
-      return places()
-    case 'library': {
-      try {
-        const info = await native.call<{ name?: string | null }>('library.info')
-        return { name: info.name ?? null }
-      } catch (e) {
-        return { name: null, error: errorText(e) }
-      }
-    }
     case 'libraries':
-      return native.call('libraries.list')
+      return libraries()
+    case 'places':
+      return places(msg.library)
     case 'clip': {
       const tab = await browser.tabs.get(msg.tabId)
       const page: Page = { tabId: tab.id, frameId: 0, url: tab.url, title: tab.title }
       const { place, tags } = msg
-      if (msg.mode === 'markdown') void start({ type: 'markdown', page, place, tags })
-      else if (tab.url) void start({ type: 'item', item: { kind: 'url', url: tab.url, title: tab.title }, page, place, tags })
+      if (msg.mode === 'markdown') void run({ type: 'markdown', page, place, tags })
+      else if (tab.url) void run({ type: 'item', item: { kind: 'url', url: tab.url, title: tab.title }, page, place, tags })
       return null
     }
     case 'save': {
@@ -361,7 +310,7 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
         url: sender.tab?.url ?? sender.url,
         title: sender.tab?.title,
       }
-      return start({ type: 'item', item: msg.item, page, place: msg.target ?? s.place, tags: s.tags })
+      return run({ type: 'item', item: msg.item, page, place: msg.target ?? s.place, tags: s.tags })
     }
     case 'reader':
       await toggleReader(msg.tabId)
@@ -369,20 +318,8 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'open-app':
       await native.call('window.show')
       return null
-    case 'open-item':
-      if (sender.tab?.id !== undefined && /^voile(-debug)?:/.test(msg.link))
-        await browser.tabs.update(sender.tab.id, { url: msg.link })
-      return null
-    case 'retry': {
-      const job = await remembered(msg.key)
-      if (job) void run(msg.key, { ...job, purge: msg.purge })
-      return null
-    }
-    case 'move':
-      await native.call('items.move', { ids: msg.ids, ...placeParams(msg.place) })
-      return null
-    case 'tag':
-      await native.call('items.update', { ids: [msg.id], [msg.on ? 'addTags' : 'removeTags']: [msg.tag] })
+    case 'allow-libraries':
+      await native.call('window.show', { section: 'clients' })
       return null
   }
 }
@@ -416,8 +353,8 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const page: Page = { tabId: tab?.id, frameId: info.frameId, url: info.pageUrl ?? tab?.url, title: tab?.title }
   if (info.menuItemId === 'save-media' && info.srcUrl) {
     const kind = info.mediaType === 'audio' || info.mediaType === 'video' ? info.mediaType : 'image'
-    void start({ type: 'item', item: { kind, src: info.srcUrl }, page, place: s.place, tags: s.tags })
+    void run({ type: 'item', item: { kind, src: info.srcUrl }, page, place: s.place, tags: s.tags })
   } else if (info.menuItemId === 'save-link' && info.linkUrl) {
-    void start({ type: 'item', item: { kind: 'url', url: info.linkUrl, title: info.linkText }, page, place: s.place, tags: s.tags })
+    void run({ type: 'item', item: { kind: 'url', url: info.linkUrl, title: info.linkText }, page, place: s.place, tags: s.tags })
   }
 })

@@ -1,17 +1,13 @@
 import type { MediaKind } from './messages.ts'
-import { type Place, ROOT } from './places.ts'
+import { type Place, UNSET, isPlace } from './places.ts'
 
-/** 帯の登録先。名前と種類は、帯をすぐに表示できるよう覚えておき、ライブラリを読み込むたびに更新する。 */
+/** 帯の登録先。名前と置き場は、帯をすぐに表示できるよう覚えておき、ライブラリを読み込むたびに更新する。 */
 export interface Target extends Place {
   name: string
   sub: string
 }
 
 export interface Settings {
-  /** 保存先のライブラリの ID。空なら未選択 */
-  library: string
-  /** library の表示名。Patchouli につながる前にも表示できるよう覚えておく */
-  libraryLabel: string
   place: Place
   /** place の表示名。Patchouli につながる前にも表示できるよう覚えておく */
   placeLabel: string
@@ -30,10 +26,8 @@ export interface Settings {
 export const MAX_TARGETS = 8
 
 export const DEFAULTS: Settings = {
-  library: '',
-  libraryLabel: '',
-  place: ROOT,
-  placeLabel: 'フォルダなし',
+  place: UNSET,
+  placeLabel: '',
   tags: [],
   band: true,
   mediaButton: true,
@@ -45,7 +39,14 @@ export const DEFAULTS: Settings = {
 
 const KEY = 'settings'
 
-const fill = (v: unknown): Settings => ({ ...DEFAULTS, ...(v as Partial<Settings> | undefined) })
+function fill(v: unknown): Settings {
+  const s: Settings = { ...DEFAULTS, ...(v as Partial<Settings> | undefined) }
+  return {
+    ...s,
+    place: isPlace(s.place) ? s.place : UNSET,
+    targets: Array.isArray(s.targets) ? s.targets.filter(isPlace) : [],
+  }
+}
 
 export async function load(): Promise<Settings> {
   const got = await browser.storage.local.get(KEY)

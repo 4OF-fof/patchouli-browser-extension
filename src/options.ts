@@ -1,7 +1,7 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
-import { type Broadcast, type LibraryChoice, type Status, ask, errorText } from './lib/messages.ts'
-import { openChoiceMenu, openPlaceMenu } from './lib/menu.ts'
-import { type Places, ROOT, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
+import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
+import { type PlaceMenuOptions, openPlaceMenu } from './lib/menu.ts'
+import { type Library, type Places, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
 import { MAX_TARGETS, type Settings, type Target, load, save, watch } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
@@ -13,18 +13,8 @@ addStyle(document, tokensCss, uiCss, optionsCss)
 
 const plain = (s: string) => s.replace(/。$/, '')
 
-function row(label: HTMLElement | string, sub: HTMLElement | string, ...controls: (HTMLElement | null)[]) {
-  return h(
-    'div',
-    { class: 'row' },
-    h(
-      'div',
-      { class: 'row-text' },
-      typeof label === 'string' ? h('span', { class: 'row-label' }, label) : label,
-      typeof sub === 'string' ? h('span', { class: 'row-sub' }, sub) : sub,
-    ),
-    ...controls,
-  )
+function row(label: HTMLElement, ...controls: (HTMLElement | null)[]) {
+  return h('div', { class: 'row' }, h('div', { class: 'row-text' }, label), ...controls)
 }
 
 const section = (title: string, ...children: HTMLElement[]) =>
@@ -32,59 +22,44 @@ const section = (title: string, ...children: HTMLElement[]) =>
 
 async function main() {
   let settings: Settings = await load()
-  let lib: Places | undefined
+  let libraries: Library[] | undefined
+  const places = new Map<string, Places>()
   let status: Status = { state: 'connecting' }
-  let library: string | null = null
-  /** つながっているが、保存先のライブラリを使えない理由 */
-  let libraryError: string | undefined
 
   const update = async (patch: Partial<Settings>) => {
     settings = await save(patch)
     render()
   }
 
+  const loadPlaces = async (library: string) => {
+    const p = await ask({ type: 'places', library })
+    places.set(library, p)
+    return p
+  }
+
   // 接続
   const connSub = h('span', { class: 'row-sub' })
   const connDot = h('span', { class: 'dot', 'aria-hidden': 'true' })
   const connLabel = h('span')
+  const showError = (e: unknown) => {
+    connSub.textContent = plain(errorText(e))
+  }
   const openBtn = h('button', { type: 'button', class: 'btn' }, 'Patchouli を開く')
   openBtn.addEventListener('click', () => {
-    ask({ type: 'open-app' }).catch((e) => {
-      connSub.textContent = plain(errorText(e))
-    })
+    ask({ type: 'open-app' }).catch(showError)
   })
 
-  // 保存先のライブラリ。既定の保存先と帯の登録先はライブラリごとのものなので、変えたら空にする
-  const libraryValue = h('span', { class: 'select-value' })
-  const libraryBtn = h(
-    'button',
-    { type: 'button', class: 'select row-control', 'aria-labelledby': 'library', 'aria-haspopup': 'menu' },
-    libraryValue,
-    icon('chevronDown', 14, { stroke: 2 }),
-  )
-  libraryBtn.addEventListener('click', async () => {
-    let choices: LibraryChoice[]
-    try {
-      choices = await ask({ type: 'libraries' })
-    } catch (e) {
-      libraryError = plain(errorText(e))
-      renderStatus()
-      return
-    }
-    openChoiceMenu({
-      anchor: libraryBtn,
-      choices: choices.map((l) => ({ value: l.id, label: l.name })),
-      current: settings.library,
-      empty: '許可されたライブラリがありません',
-      onPick: (id) => {
-        if (id === settings.library) return
-        const name = choices.find((l) => l.id === id)?.name ?? ''
-        lib = undefined
-        libraryError = undefined
-        void update({ library: id, libraryLabel: name, place: ROOT, placeLabel: 'フォルダなし', targets: [] })
-      },
+  const menu = (anchor: HTMLElement, o: Pick<PlaceMenuOptions, 'current' | 'disabledLabel' | 'onPick'>) => {
+    if (!libraries) return
+    openPlaceMenu({
+      ...o,
+      libraries,
+      load: loadPlaces,
+      anchor,
+      mode: 'cascade',
+      onAllow: () => void ask({ type: 'allow-libraries' }).catch(showError),
     })
-  })
+  }
 
   // 既定の保存先
   const placeValue = h('span', { class: 'select-value' })
@@ -94,21 +69,20 @@ async function main() {
     placeValue,
     icon('chevronDown', 14, { stroke: 2 }),
   )
-  placeBtn.addEventListener('click', () => {
-    if (!lib) return
-    openPlaceMenu({
-      lib,
-      anchor: placeBtn,
+  placeBtn.addEventListener('click', () =>
+    menu(placeBtn, {
       current: settings.place,
-      mode: 'cascade',
-      onPick: (p) => void update({ place: p, placeLabel: placeName(lib, p) }),
-    })
-  })
+      onPick: (p) => {
+        const library = libraries?.find((l) => l.id === p.library)
+        void update({ place: p, placeLabel: placeName(library, places.get(p.library)?.folders, p) })
+      },
+    }),
+  )
   const tags = tagField({
     value: settings.tags,
     variant: 'box',
     id: 'default-tag',
-    suggestions: () => lib?.tags ?? [],
+    suggestions: () => places.get(settings.place.library)?.tags ?? [],
     onChange: (t) => void update({ tags: t }),
   })
   tags.el.classList.add('row-control')
@@ -164,11 +138,7 @@ async function main() {
     }
     if (await browser.permissions.request({ permissions: ['cookies'] })) await update({ sendCookies: true })
   })
-  const cookieRow = row(
-    h('span', { class: 'row-label', id: 'send-cookies' }, 'ログイン情報を送信'),
-    'Patchouli がダウンロードするときに、そのサイトの Cookie を渡します。オフのときは Referer のみを送信します',
-    cookieSwitch,
-  )
+  const cookieRow = row(h('span', { class: 'row-label', id: 'send-cookies' }, 'Cookie を送信'), cookieSwitch)
 
   // 帯の登録先
   const targetList = h('div', { class: 'targets' })
@@ -179,30 +149,21 @@ async function main() {
     '登録先を追加',
   )
   const addNote = h('span', { class: 'add-note' })
-  addBtn.addEventListener('click', () => {
-    if (!lib) return
-    const current = lib
-    openPlaceMenu({
-      lib: current,
-      anchor: addBtn,
-      mode: 'cascade',
+  addBtn.addEventListener('click', () =>
+    menu(addBtn, {
       disabledLabel: (p) => (settings.targets.some((t) => samePlace(t, p)) ? '登録済み' : undefined),
       onPick: (p) => {
-        if (settings.targets.length >= MAX_TARGETS) return
-        const t: Target = { folder: p.folder, ...describe(current, p) }
+        const library = libraries?.find((l) => l.id === p.library)
+        if (!library || settings.targets.length >= MAX_TARGETS) return
+        const t: Target = { ...p, ...describe(library, places.get(p.library)?.folders ?? [], p) }
         void update({ targets: [...settings.targets, t] })
       },
-    })
-  })
+    }),
+  )
   const targetsSection = h(
     'section',
     { class: 'section targets-section' },
-    h('h2', { class: 'section-title section-title-tight' }, '帯の登録先'),
-    h(
-      'p',
-      { class: 'section-desc' },
-      'ドラッグ中に表示する帯で、「ここにドロップ」の下に並べる保存先です。ドラッグで並び順を変更できます。',
-    ),
+    h('h2', { class: 'section-title' }, '帯の登録先'),
     targetList,
     h('div', { class: 'add' }, addBtn, addNote),
   )
@@ -214,58 +175,31 @@ async function main() {
       h('h1', { class: 'title' }, 'Web クリッパー'),
       section(
         '接続',
-        row('Patchouli', connSub, h('span', { class: 'state' }, connDot, connLabel), openBtn),
-        row(
-          h('span', { class: 'row-label', id: 'library' }, 'ライブラリ'),
-          '保存先のライブラリです。一覧に表示するライブラリは、Patchouli のウィンドウの「アプリ」で許可します',
-          libraryBtn,
+        h(
+          'div',
+          { class: 'row' },
+          h('div', { class: 'row-text' }, h('span', { class: 'row-label' }, 'Patchouli'), connSub),
+          h('span', { class: 'state' }, connDot, connLabel),
+          openBtn,
         ),
       ),
       section(
         '既定の保存先',
-        row(
-          h('span', { class: 'row-label', id: 'default-place' }, '保存先'),
-          'ポップアップと帯の「ここにドロップ」で使用します',
-          placeBtn,
-        ),
-        row(
-          h('label', { class: 'row-label', for: 'default-tag' }, 'タグ'),
-          'Web クリッパーで保存した項目に追加します',
-          tags.el,
-        ),
+        row(h('span', { class: 'row-label', id: 'default-place' }, '保存先'), placeBtn),
+        row(h('label', { class: 'row-label', for: 'default-tag' }, 'タグ'), tags.el),
       ),
       section(
         'ページ上の表示',
-        row(
-          h('span', { class: 'row-label', id: 'show-band' }, 'ドラッグ中の帯'),
-          '画像やリンクをドラッグしたときに、ページの右端に保存用の帯を表示します',
-          bandSwitch,
-        ),
-        row(
-          h('span', { class: 'row-label', id: 'show-media' }, '音声・動画の保存ボタン'),
-          'プレーヤーにカーソルを合わせたときに、保存ボタンを表示します',
-          mediaSwitch,
-        ),
+        row(h('span', { class: 'row-label', id: 'show-band' }, 'ドラッグ中の帯'), bandSwitch),
+        row(h('span', { class: 'row-label', id: 'show-media' }, '音声・動画の保存ボタン'), mediaSwitch),
       ),
       section(
         'Markdown で保存',
-        ...mediaChoices.map((c) =>
-          row(
-            h('span', { class: 'row-label', id: `clip-${c.kind}` }, MEDIA_LABEL[c.kind]),
-            c.kind === 'image'
-              ? '取り込むと素材として保存し、ノートに埋め込みます'
-              : `HTML のままにすると、ページの${MEDIA_LABEL[c.kind]}をタグのまま本文に残します`,
-            c.el,
-          ),
-        ),
+        ...mediaChoices.map((c) => row(h('span', { class: 'row-label', id: `clip-${c.kind}` }, MEDIA_LABEL[c.kind]), c.el)),
       ),
       section(
         'ダウンロード',
-        row(
-          h('span', { class: 'row-label', id: 'fetch-with' }, 'ファイルの取得方法'),
-          'ブラウザではページと同じログイン状態で画像・音声・動画を取得します（64 MiB まで）。Patchouli では Patchouli がダウンロードします',
-          fetchChoice,
-        ),
+        row(h('span', { class: 'row-label', id: 'fetch-with' }, 'ファイルの取得方法'), fetchChoice),
         cookieRow,
       ),
       targetsSection,
@@ -350,23 +284,20 @@ async function main() {
     connLabel.textContent = STATE_LABEL[s]
     openBtn.disabled = s === 'offline' && !!status.unregistered
     connSub.textContent =
-      s === 'connected'
-        ? libraryError
-          ? libraryError
-          : library
-            ? `ライブラリ「${library}」に接続しています`
-            : '接続しています'
-        : s === 'waiting'
-          ? plain(WAITING_HINT)
-          : s === 'offline'
-            ? plain(status.unregistered ? NOT_REGISTERED : (status.error ?? ''))
-            : '接続しています'
+      s === 'waiting'
+        ? plain(WAITING_HINT)
+        : s === 'offline'
+          ? plain(status.unregistered ? NOT_REGISTERED : (status.error ?? ''))
+          : ''
   }
 
   function render() {
-    libraryValue.textContent = settings.libraryLabel || '未選択'
-    placeValue.textContent = placeName(lib, settings.place) || settings.placeLabel
-    placeBtn.disabled = !lib
+    const p = settings.place
+    const library = libraries?.find((l) => l.id === p.library)
+    placeValue.textContent = !p.library
+      ? '未選択'
+      : placeName(library, places.get(p.library)?.folders, p) || settings.placeLabel
+    placeBtn.disabled = !libraries
     tags.set(settings.tags)
     bandSwitch.setAttribute('aria-checked', String(settings.band))
     mediaSwitch.setAttribute('aria-checked', String(settings.mediaButton))
@@ -379,21 +310,24 @@ async function main() {
     targetsSection.inert = !settings.band
     replace(targetList, settings.targets.map(targetRow))
     const full = settings.targets.length >= MAX_TARGETS
-    addBtn.disabled = !lib || full
+    addBtn.disabled = !libraries || full
     addNote.textContent = full ? `登録できるのは ${MAX_TARGETS} 件までです` : ''
   }
 
+  /** 既定の保存先のライブラリのフォルダとタグも読む。鍵の開いていない秘匿ライブラリは、ロックの解除を求めることになるので読まない。 */
   const refresh = async () => {
-    const info = await ask({ type: 'library' }).catch(() => undefined)
-    library = info?.name ?? null
-    libraryError = info?.error && plain(info.error)
     try {
-      lib = info && !info.error ? await ask({ type: 'places' }) : undefined
-    } catch {
-      // 接続の状態として表示する
+      libraries = await ask({ type: 'libraries' })
+    } catch (e) {
+      libraries = undefined
+      showError(e)
     }
     render()
-    renderStatus()
+    const library = libraries?.find((l) => l.id === settings.place.library)
+    if (library && !library.locked) {
+      await loadPlaces(library.id).catch(() => {})
+      render()
+    }
   }
 
   const onStatus = (s: Status) => {
@@ -406,6 +340,7 @@ async function main() {
   browser.runtime.onMessage.addListener((msg: unknown) => {
     const m = msg as Broadcast
     if (m?.type === 'status-changed') onStatus(m.status)
+    else if (m?.type === 'libraries-changed') void refresh()
   })
   watch((s) => {
     settings = s

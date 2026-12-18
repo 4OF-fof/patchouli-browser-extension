@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Patchouli Web クリッパー",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Web ページの画像・音声・動画・リンクと、ページの URL や本文を Patchouli に保存",
   "permissions": ["nativeMessaging", "storage", "contextMenus", "activeTab", "tabs", "scripting", "declarativeNetRequestWithHostAccess"],
   "optional_permissions": ["cookies"],
