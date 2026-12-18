@@ -67,47 +67,32 @@ const code = (f: FailureInfo) => (f.status ? `（${f.status}）` : '')
 
 const later = (seconds: number) => (seconds < 90 ? `${Math.max(1, Math.ceil(seconds))} 秒` : `${Math.ceil(seconds / 60)} 分`)
 
-/** 理由ごとの原因と次の手。 */
-const TEXTS: Record<Reason, (f: FailureInfo) => { cause: string; next?: string }> = {
-  http: (f) => ({ cause: `サーバーがエラーを返しました${code(f)}`, next: '時間をおいてから保存し直してください' }),
-  unauthorized: (f) => ({
-    cause: `ファイルへのアクセスが拒否されました${code(f)}`,
-    next: 'ブラウザでログインしてから保存し直してください',
-  }),
-  challenge: () => ({
-    cause: 'サイトのボット対策により取得が拒否されました',
-    next: 'ブラウザでページを開いて確認を済ませてから保存し直してください',
-  }),
-  notFound: (f) => ({ cause: `ファイルが見つかりません${code(f)}`, next: 'ページを再読み込みしてから保存し直してください' }),
+/** 理由ごとの原因と次の手。Popup の幅に収まるよう短く書く。 */
+const TEXTS: Record<Reason, (f: FailureInfo) => { cause: string; next: string }> = {
+  http: (f) => ({ cause: `サーバーがエラーを返しました${code(f)}`, next: '時間をおいて保存し直してください' }),
+  unauthorized: (f) => ({ cause: `ログインが必要です${code(f)}`, next: 'ログイン後に保存し直してください' }),
+  challenge: () => ({ cause: 'ボット対策で拒否されました', next: 'ページを開いて確認を通過してください' }),
+  notFound: (f) => ({ cause: `ファイルが見つかりません${code(f)}`, next: '再読み込みしてから保存し直してください' }),
   rateLimited: (f) => ({
-    cause: 'サイトへのアクセスが一時的に制限されています',
-    next: f.retryAfter ? `${later(f.retryAfter)}ほど待ってから保存し直してください` : 'しばらく待ってから保存し直してください',
+    cause: 'アクセスが制限されています',
+    next: f.retryAfter ? `${later(f.retryAfter)}ほど待って保存し直してください` : '時間をおいて保存し直してください',
   }),
-  tooLarge: () => ({
-    cause: 'ファイルが 2 GB を超えているため保存できません',
-    next: 'ブラウザでダウンロードしてから Patchouli に追加してください',
-  }),
-  notMedia: () => ({
-    cause: '取得したファイルが画像・音声・動画ではありません',
-    next: 'ブラウザでファイルを直接開けるか確認してください',
-  }),
-  empty: () => ({ cause: '取得したファイルが空です', next: 'ページを再読み込みしてから保存し直してください' }),
+  tooLarge: () => ({ cause: '2 GB を超えています', next: 'ブラウザでダウンロードしてください' }),
+  notMedia: () => ({ cause: 'Web ページが返されました', next: '再読み込みしてから保存し直してください' }),
+  empty: () => ({ cause: 'ファイルが空です', next: '再読み込みしてから保存し直してください' }),
   truncated: () => ({ cause: 'ダウンロードが途中で途切れました', next: '保存し直してください' }),
-  timeout: () => ({ cause: 'サーバーからの応答がタイムアウトしました', next: '時間をおいてから保存し直してください' }),
-  network: () => ({ cause: 'サーバーに接続できません', next: 'ネットワークの接続を確認してから保存し直してください' }),
-  blocked: () => ({
-    cause: 'このアドレスからの取得は許可されていません',
-    next: 'ブラウザでダウンロードしてから Patchouli に追加してください',
-  }),
+  timeout: () => ({ cause: '応答がありません', next: '時間をおいて保存し直してください' }),
+  network: () => ({ cause: 'サーバーに接続できません', next: '接続を確認してから保存し直してください' }),
+  blocked: () => ({ cause: 'このアドレスからは取得できません', next: 'ブラウザでダウンロードしてください' }),
 }
 
-/** 保存に失敗したときの知らせ。 */
+/** 保存に失敗したときの知らせ。1 行目に名前と原因、2 行目に次の手を書く。 */
 export function failureText(name: string, e: unknown): string {
   if (e instanceof Failed) {
     const { cause, next } = TEXTS[e.reason](e.info)
-    return `「${name}」の保存に失敗しました：${cause}。${next ?? ''}`
+    return `「${name}」：${cause}\n${next}`
   }
-  return `「${name}」の保存に失敗しました：${e instanceof Error ? e.message : String(e)}`
+  return `「${name}」：${e instanceof Error ? e.message : String(e)}`
 }
 
 /** 配信形式の音声・動画の代わりに、ページの URL を保存したときの知らせ。 */

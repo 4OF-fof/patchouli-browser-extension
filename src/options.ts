@@ -2,9 +2,10 @@ import { addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
 import { type PlaceMenuOptions, openPlaceMenu } from './lib/menu.ts'
 import { type Library, type Places, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
-import { MAX_TARGETS, type Settings, type Target, load, save, watch } from './lib/settings.ts'
+import { MAX_TARGETS, type Settings, type Target, load, restore, save, watch } from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
+import { rulesPage } from './options/rules.ts'
 import optionsCss from './styles/options.css'
 import tokensCss from './styles/tokens.css'
 import uiCss from './styles/ui.css'
@@ -19,6 +20,22 @@ function row(label: HTMLElement, ...controls: (HTMLElement | null)[]) {
 
 const section = (title: string, ...children: HTMLElement[]) =>
   h('section', { class: 'section' }, h('h2', { class: 'section-title' }, title), ...children)
+
+/** 選択肢を並べた切り替え。sync で今の値に合わせる。 */
+function choice<T extends string>(labelId: string, options: readonly (readonly [T, string])[], pick: (v: T) => void) {
+  const buttons = options.map(([value, label]) => {
+    const b = h('button', { type: 'button', class: 'segment', role: 'radio' }, label)
+    b.addEventListener('click', () => pick(value))
+    return { value, b }
+  })
+  const el = h('div', { class: 'segments', role: 'radiogroup', 'aria-labelledby': labelId }, buttons.map((x) => x.b))
+  const sync = (current: T) => {
+    for (const x of buttons) x.b.setAttribute('aria-checked', String(current === x.value))
+  }
+  return { el, sync }
+}
+
+const SETTINGS_FILE = 'patchouli-clipper-settings.json'
 
 async function main() {
   let settings: Settings = await load()
@@ -36,6 +53,41 @@ async function main() {
     places.set(library, p)
     return p
   }
+
+  // 設定の書き出しと読み込み
+  const importError = h('div', { class: 'import-error', role: 'alert' })
+  const exportBtn = h('button', { type: 'button', class: 'btn' }, '設定をエクスポート')
+  exportBtn.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(settings, null, 2)}\n`], { type: 'application/json' }))
+    const a = h('a', { href: url, download: SETTINGS_FILE, hidden: true })
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  })
+  const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true })
+  const importBtn = h('button', { type: 'button', class: 'btn' }, '設定をインポート')
+  importBtn.addEventListener('click', () => fileInput.click())
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0]
+    fileInput.value = ''
+    if (!file) return
+    try {
+      let v: unknown
+      try {
+        v = JSON.parse(await file.text())
+      } catch {
+        throw new Error('JSON の形式が正しくありません')
+      }
+      if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('形式が正しくありません')
+      // Cookie を送るには、この環境のブラウザとコアの許可が要るので、今の値のままにする
+      settings = await restore({ ...v, sendCookies: settings.sendCookies })
+      importError.textContent = ''
+      render()
+    } catch (e) {
+      importError.textContent = `設定のインポートに失敗しました：${plain(errorText(e))}`
+    }
+  })
 
   // 接続
   const connSub = h('span', { class: 'row-sub' })
@@ -87,48 +139,74 @@ async function main() {
   })
   tags.el.classList.add('row-control')
 
-  // ページ上の表示
-  const toggle = (id: string, key: 'band' | 'mediaButton') => {
+  const toggle = (id: string, key: 'band' | 'mediaButton' | 'saveWindow') => {
     const b = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-labelledby': id })
     b.addEventListener('click', () => void update({ [key]: !settings[key] }))
-    return b
+    return { b, sync: () => b.setAttribute('aria-checked', String(settings[key])) }
   }
+
+  // 保存
+  const saveWindowSwitch = toggle('save-window', 'saveWindow')
+  const duplicateChoice = choice(
+    'duplicate',
+    [
+      ['use', '既存を使用'],
+      ['both', '両方を保存'],
+      ['skip', 'スキップ'],
+    ],
+    (v) => void update({ duplicate: v }),
+  )
+  const tracking = tagField({
+    value: settings.trackingParams,
+    variant: 'box',
+    id: 'tracking-params',
+    noun: 'パラメーター',
+    suggestions: () => [],
+    onChange: (t) => void update({ trackingParams: t }),
+  })
+  tracking.el.classList.add('row-control')
+
+  // ページ上の表示
   const bandSwitch = toggle('show-band', 'band')
   const mediaSwitch = toggle('show-media', 'mediaButton')
 
-  // Markdown で保存するときの画像・動画・音声
-  const MODES = [
-    ['download', '取り込む'],
-    ['html', 'HTML のまま'],
-  ] as const
-  const mediaChoices = (['image', 'video', 'audio'] as const).map((kind) => {
-    const buttons = MODES.map(([mode, label]) => {
-      const b = h('button', { type: 'button', class: 'segment', role: 'radio' }, label)
-      b.addEventListener('click', () => void update({ clipMedia: { ...settings.clipMedia, [kind]: mode } }))
-      return { mode, b }
-    })
-    const el = h('div', { class: 'segments', role: 'radiogroup', 'aria-labelledby': `clip-${kind}` }, buttons.map((x) => x.b))
-    const sync = () => {
-      for (const x of buttons) x.b.setAttribute('aria-checked', String(settings.clipMedia[kind] === x.mode))
+  /** 件数と、一覧を開く「編集」の行 */
+  const countRow = (id: string, label: string, sub: SubPage) => {
+    const count = h('span', { class: 'count' })
+    const edit = h('button', { type: 'button', class: 'btn', 'aria-label': `${label}を編集` }, '編集')
+    edit.addEventListener('click', () => openSub(sub, edit))
+    return {
+      el: row(h('span', { class: 'row-label', id }, label), count, edit),
+      set: (n: number, editable = true) => {
+        count.textContent = `${n} 件`
+        edit.disabled = !editable
+      },
     }
-    return { kind, el, sync }
-  })
+  }
+  const sitesCount = countRow('hidden-sites', '非表示のサイト', 'sites')
+
+  // Markdown で保存するときの画像・動画・音声
+  const mediaChoices = (['image', 'video', 'audio'] as const).map((kind) => ({
+    kind,
+    ...choice(
+      `clip-${kind}`,
+      [
+        ['download', '取り込む'],
+        ['html', 'HTML のまま'],
+      ],
+      (mode) => void update({ clipMedia: { ...settings.clipMedia, [kind]: mode } }),
+    ),
+  }))
   const MEDIA_LABEL = { image: '画像', video: '動画', audio: '音声' }
 
-  // ダウンロード。Cookie を読む権限は、オンにしたときにだけ求める
-  const FETCHERS = [
-    ['browser', 'ブラウザ'],
-    ['patchouli', 'Patchouli'],
-  ] as const
-  const fetchButtons = FETCHERS.map(([value, label]) => {
-    const b = h('button', { type: 'button', class: 'segment', role: 'radio' }, label)
-    b.addEventListener('click', () => void update({ fetchWith: value }))
-    return { value, b }
-  })
-  const fetchChoice = h(
-    'div',
-    { class: 'segments', role: 'radiogroup', 'aria-labelledby': 'fetch-with' },
-    fetchButtons.map((x) => x.b),
+  // ダウンロード。Cookie を読む権限は、オンにしたときにだけブラウザとコアに求める
+  const fetchChoice = choice(
+    'fetch-with',
+    [
+      ['browser', 'ブラウザ'],
+      ['patchouli', 'Patchouli'],
+    ],
+    (v) => void update({ fetchWith: v }),
   )
   const cookieSwitch = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-labelledby': 'send-cookies' })
   cookieSwitch.addEventListener('click', async () => {
@@ -136,9 +214,14 @@ async function main() {
       await update({ sendCookies: false })
       return
     }
-    if (await browser.permissions.request({ permissions: ['cookies'] })) await update({ sendCookies: true })
+    if (!(await browser.permissions.request({ permissions: ['cookies'] }))) return
+    const allowed = await ask({ type: 'cookie-permission' }).catch((e: unknown) => {
+      showError(e)
+      return false
+    })
+    if (allowed) await update({ sendCookies: true })
   })
-  const cookieRow = row(h('span', { class: 'row-label', id: 'send-cookies' }, 'Cookie を送信'), cookieSwitch)
+  const rulesCount = countRow('url-rules', 'URL の書き換え規則', 'rules')
 
   // 帯の登録先
   const targetList = h('div', { class: 'targets' })
@@ -168,43 +251,98 @@ async function main() {
     h('div', { class: 'add' }, addBtn, addNote),
   )
 
-  document.body.append(
-    h(
-      'main',
-      { class: 'page' },
-      h('h1', { class: 'title' }, 'Web クリッパー'),
-      section(
-        '接続',
-        h(
-          'div',
-          { class: 'row' },
-          h('div', { class: 'row-text' }, h('span', { class: 'row-label' }, 'Patchouli'), connSub),
-          h('span', { class: 'state' }, connDot, connLabel),
-          openBtn,
-        ),
+  const mainPage = h(
+    'main',
+    { class: 'page' },
+    h('div', { class: 'title-row' }, h('h1', { class: 'title' }, 'Web クリッパー'), h('div', { class: 'title-actions' }, exportBtn, importBtn)),
+    importError,
+    fileInput,
+    section(
+      '接続',
+      h(
+        'div',
+        { class: 'row' },
+        h('div', { class: 'row-text' }, h('span', { class: 'row-label' }, 'Patchouli'), connSub),
+        h('span', { class: 'state' }, connDot, connLabel),
+        openBtn,
       ),
-      section(
-        '既定の保存先',
-        row(h('span', { class: 'row-label', id: 'default-place' }, '保存先'), placeBtn),
-        row(h('label', { class: 'row-label', for: 'default-tag' }, 'タグ'), tags.el),
-      ),
-      section(
-        'ページ上の表示',
-        row(h('span', { class: 'row-label', id: 'show-band' }, 'ドラッグ中の帯'), bandSwitch),
-        row(h('span', { class: 'row-label', id: 'show-media' }, '音声・動画の保存ボタン'), mediaSwitch),
-      ),
-      section(
-        'Markdown で保存',
-        ...mediaChoices.map((c) => row(h('span', { class: 'row-label', id: `clip-${c.kind}` }, MEDIA_LABEL[c.kind]), c.el)),
-      ),
-      section(
-        'ダウンロード',
-        row(h('span', { class: 'row-label', id: 'fetch-with' }, 'ファイルの取得方法'), fetchChoice),
-        cookieRow,
-      ),
-      targetsSection,
     ),
+    section(
+      '既定の保存先',
+      row(h('span', { class: 'row-label', id: 'default-place' }, '保存先'), placeBtn),
+      row(h('label', { class: 'row-label', for: 'default-tag' }, 'タグ'), tags.el),
+    ),
+    section(
+      '保存',
+      row(h('span', { class: 'row-label', id: 'save-window' }, '保存時のウィンドウ'), saveWindowSwitch.b),
+      row(h('span', { class: 'row-label', id: 'duplicate' }, '重複時の動作'), duplicateChoice.el),
+      row(h('label', { class: 'row-label', for: 'tracking-params' }, '除外する URL パラメーター'), tracking.el),
+    ),
+    section(
+      'ページ上の表示',
+      row(h('span', { class: 'row-label', id: 'show-band' }, 'ドラッグ中の帯'), bandSwitch.b),
+      row(h('span', { class: 'row-label', id: 'show-media' }, '音声・動画の保存ボタン'), mediaSwitch.b),
+      sitesCount.el,
+    ),
+    section(
+      'Markdown で保存',
+      ...mediaChoices.map((c) => row(h('span', { class: 'row-label', id: `clip-${c.kind}` }, MEDIA_LABEL[c.kind]), c.el)),
+    ),
+    section(
+      'ダウンロード',
+      row(h('span', { class: 'row-label', id: 'fetch-with' }, 'ファイルの取得方法'), fetchChoice.el),
+      row(h('span', { class: 'row-label', id: 'send-cookies' }, 'Cookie を送信'), cookieSwitch),
+      rulesCount.el,
+    ),
+    targetsSection,
   )
+
+  // 一覧を開く画面。履歴に積み、ブラウザの「戻る」でも戻れるようにする
+  const subHead = (title: string, ...actions: HTMLElement[]) => {
+    const back = h('button', { type: 'button', class: 'icon-btn back', 'aria-label': '戻る' }, icon('chevronLeft', 18))
+    back.addEventListener('click', () => goBack())
+    return h('div', { class: 'title-row' }, back, h('h1', { class: 'title' }, title), h('div', { class: 'title-actions' }, actions))
+  }
+
+  const sitesList = h('div', { class: 'sites' })
+  const sitesPage = h('main', { class: 'page' }, subHead('非表示のサイト'), sitesList)
+  const rules = rulesPage({ head: subHead, settings: () => settings, update })
+
+  type SubPage = 'sites' | 'rules'
+  const SUBPAGES = new Map<string, HTMLElement>([
+    ['sites', sitesPage],
+    ['rules', rules.el],
+  ])
+  let mainScroll = 0
+  let opener: HTMLElement | undefined
+  const route = () => {
+    const page = SUBPAGES.get(location.hash.slice(1))
+    mainPage.hidden = !!page
+    for (const p of SUBPAGES.values()) p.hidden = p !== page
+    if (page) return
+    scrollTo(0, mainScroll)
+    opener?.focus()
+    opener = undefined
+  }
+  function openSub(sub: SubPage, from: HTMLElement) {
+    mainScroll = scrollY
+    opener = from
+    history.pushState({ sub }, '', `#${sub}`)
+    route()
+    scrollTo(0, 0)
+    SUBPAGES.get(sub)?.querySelector<HTMLElement>('.back')?.focus()
+  }
+  const goBack = () => {
+    if ((history.state as { sub?: string } | null)?.sub) {
+      history.back()
+      return
+    }
+    history.replaceState(null, '', location.pathname + location.search)
+    route()
+  }
+  addEventListener('popstate', route)
+
+  document.body.append(mainPage, sitesPage, rules.el)
 
   let dragFrom = -1
 
@@ -278,16 +416,28 @@ async function main() {
     return el
   }
 
+  function siteRow(host: string) {
+    const remove = h('button', { type: 'button', class: 'icon-btn', 'aria-label': `「${host}」の非表示を解除` }, icon('x', 16))
+    remove.addEventListener('click', () => void update({ hiddenSites: settings.hiddenSites.filter((x) => x !== host) }))
+    return h(
+      'div',
+      { class: 'row site-row' },
+      h('span', { class: 'site-icon', 'aria-hidden': 'true' }, icon('globe', 14)),
+      h('span', { class: 'row-label site-host' }, host),
+      remove,
+    )
+  }
+
   function renderStatus() {
     const s = status.state
     connDot.style.background = STATE_COLOR[s]
     connLabel.textContent = STATE_LABEL[s]
-    openBtn.disabled = s === 'offline' && !!status.unregistered
+    openBtn.disabled = s === 'offline' && status.stage === 'install'
     connSub.textContent =
       s === 'waiting'
         ? plain(WAITING_HINT)
         : s === 'offline'
-          ? plain(status.unregistered ? NOT_REGISTERED : (status.error ?? ''))
+          ? plain(status.stage === 'install' ? NOT_REGISTERED : (status.error ?? ''))
           : ''
   }
 
@@ -299,19 +449,27 @@ async function main() {
       : placeName(library, places.get(p.library)?.folders, p) || settings.placeLabel
     placeBtn.disabled = !libraries
     tags.set(settings.tags)
-    bandSwitch.setAttribute('aria-checked', String(settings.band))
-    mediaSwitch.setAttribute('aria-checked', String(settings.mediaButton))
-    for (const x of fetchButtons) x.b.setAttribute('aria-checked', String(settings.fetchWith === x.value))
+    saveWindowSwitch.sync()
+    duplicateChoice.sync(settings.duplicate)
+    tracking.set(settings.trackingParams)
+    bandSwitch.sync()
+    mediaSwitch.sync()
+    sitesCount.set(settings.hiddenSites.length, settings.hiddenSites.length > 0)
+    for (const c of mediaChoices) c.sync(settings.clipMedia[c.kind])
+    fetchChoice.sync(settings.fetchWith)
     cookieSwitch.setAttribute('aria-checked', String(settings.sendCookies))
-    cookieRow.classList.toggle('off', settings.fetchWith !== 'patchouli')
-    cookieRow.inert = settings.fetchWith !== 'patchouli'
-    for (const c of mediaChoices) c.sync()
+    rulesCount.set(settings.rules.length)
     targetsSection.classList.toggle('off', !settings.band)
     targetsSection.inert = !settings.band
     replace(targetList, settings.targets.map(targetRow))
     const full = settings.targets.length >= MAX_TARGETS
     addBtn.disabled = !libraries || full
     addNote.textContent = full ? `登録できるのは ${MAX_TARGETS} 件までです` : ''
+    replace(
+      sitesList,
+      settings.hiddenSites.length ? settings.hiddenSites.map(siteRow) : h('div', { class: 'empty' }, '非表示のサイトはありません'),
+    )
+    rules.render()
   }
 
   /** 既定の保存先のライブラリのフォルダとタグも読む。鍵の開いていない秘匿ライブラリは、ロックの解除を求めることになるので読まない。 */
@@ -350,6 +508,7 @@ async function main() {
     ask({ type: 'status' }).then(onStatus, () => {})
   })
 
+  route()
   render()
   renderStatus()
   onStatus(await ask({ type: 'status' }))

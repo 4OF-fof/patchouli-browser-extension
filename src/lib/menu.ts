@@ -52,27 +52,72 @@ function folderRows(library: string, folders: Folder[], parent: string | null): 
 
 const note = (text: string) => h('div', { class: 'menu-row', 'aria-disabled': 'true' }, h('span', { class: 'menu-label' }, text))
 
-/** 保存先を選ぶメニューを開く。許可されたライブラリが 2 つ以上なら、1 段目にライブラリを並べる。閉じる関数を返す。 */
-export function openPlaceMenu(o: PlaceMenuOptions): () => void {
+/** メニューを重ねる層。外側をクリックするか、ウィンドウからフォーカスが外れるか、Esc で閉じる。↑↓ で同じメニューの行を移る。 */
+function menuLayer(container: ParentNode, anchor: HTMLElement, onClose?: () => void) {
   const layer = h('div', { class: 'menu-layer' })
-  const container = o.container ?? document.body
   container.append(layer)
-  const open: HTMLElement[] = []
-  const loaded = new Map<string, Promise<Places>>()
   let closed = false
-
   const close = () => {
     if (closed) return
     closed = true
     layer.remove()
     removeEventListener('blur', close)
-    o.onClose?.()
-    o.anchor.focus()
+    onClose?.()
+    anchor.focus()
   }
   layer.addEventListener('pointerdown', (e) => {
     if (e.target === layer) close()
   })
   addEventListener('blur', close)
+  layer.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const menu = (e.target as HTMLElement).closest<HTMLElement>('.menu')
+    if (!menu) return
+    e.preventDefault()
+    const rows = [...menu.querySelectorAll<HTMLButtonElement>('button.menu-row')]
+    const at = rows.indexOf(e.target as HTMLButtonElement)
+    const next = e.key === 'ArrowDown' ? at + 1 : at - 1
+    rows[(next + rows.length) % rows.length]?.focus()
+  })
+  return { layer, close }
+}
+
+export interface MenuAction {
+  label: string
+  run: () => void
+}
+
+/** 操作を並べたメニューを、anchor の右端にそろえて下に開く。 */
+export function openActionMenu(anchor: HTMLElement, actions: MenuAction[]) {
+  const { layer, close } = menuLayer(document.body, anchor)
+  const menu = h(
+    'div',
+    { class: 'menu', role: 'menu' },
+    actions.map((a) => {
+      const row = h('button', { type: 'button', class: 'menu-row', role: 'menuitem' }, h('span', { class: 'menu-label' }, a.label))
+      row.addEventListener('click', () => {
+        close()
+        a.run()
+      })
+      return row
+    }),
+  )
+  layer.append(menu)
+  const r = anchor.getBoundingClientRect()
+  placeAt(menu, r.right - menu.getBoundingClientRect().width, r.bottom + GAP)
+  menu.querySelector<HTMLButtonElement>('.menu-row')?.focus()
+}
+
+/** 保存先を選ぶメニューを開く。許可されたライブラリが 2 つ以上なら、1 段目にライブラリを並べる。閉じる関数を返す。 */
+export function openPlaceMenu(o: PlaceMenuOptions): () => void {
+  const { layer, close } = menuLayer(o.container ?? document.body, o.anchor, o.onClose)
+  const open: HTMLElement[] = []
+  const loaded = new Map<string, Promise<Places>>()
 
   const pick = (p: Place) => {
     close()
@@ -276,22 +321,6 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
       menu.querySelector<HTMLButtonElement>(parent ? '.menu-row:not(.menu-back)' : '.menu-row')?.focus()
     })
   }
-
-  layer.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-      return
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    const menu = (e.target as HTMLElement).closest<HTMLElement>('.menu')
-    if (!menu) return
-    e.preventDefault()
-    const rows = [...menu.querySelectorAll<HTMLButtonElement>('button.menu-row')]
-    const at = rows.indexOf(e.target as HTMLButtonElement)
-    const next = e.key === 'ArrowDown' ? at + 1 : at - 1
-    rows[(next + rows.length) % rows.length]?.focus()
-  })
 
   if (o.mode === 'cascade') {
     const a = o.anchor.getBoundingClientRect()

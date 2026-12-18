@@ -1,6 +1,6 @@
 import { h, icon, replace } from '../lib/dom.ts'
 import { type Request, ask } from '../lib/messages.ts'
-import type { Settings } from '../lib/settings.ts'
+import { type Settings, isHidden } from '../lib/settings.ts'
 import { sourceOf } from '../lib/source.ts'
 import { isOurs, root } from './root.ts'
 
@@ -108,7 +108,7 @@ export function setupMedia(get: () => Settings, signal: AbortSignal) {
 
   const check = () => {
     frame = 0
-    if (!get().mediaButton || document.fullscreenElement) {
+    if (!get().mediaButton || isHidden(get().hiddenSites, location.hostname) || document.fullscreenElement) {
       if (btn) hide()
       return
     }

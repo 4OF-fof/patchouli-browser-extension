@@ -6,7 +6,7 @@ import { Failed } from '../lib/reasons.ts'
  */
 
 const PER_HOST = 2
-const TOTAL = 4
+export const TOTAL = 4
 const RETRIES = 3
 const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504])
 /** Retry-After がこれより長ければ、待たずに失敗にする。 */

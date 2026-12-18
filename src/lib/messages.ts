@@ -1,15 +1,18 @@
 import type { Chunk, Head } from './fetch.ts'
-import type { Library, Place, Places } from './places.ts'
+import type { Folder, Library, Place, Places } from './places.ts'
 import type { FailureInfo } from './reasons.ts'
+import type { Duplicate } from './settings.ts'
 
 export type ConnState = 'connecting' | 'waiting' | 'connected' | 'offline'
+
+/** 未接続のときに止まった段。install は Patchouli のインストール（ホストが見つからない・版が合わない）、start はコアの起動と接続、allow はこの拡張機能の許可 */
+export type Stage = 'install' | 'start' | 'allow'
 
 export interface Status {
   state: ConnState
   /** 未接続の理由 */
   error?: string
-  /** Native Messaging のホストが見つからない、または Patchouli に拡張機能が登録されていない */
-  unregistered?: boolean
+  stage?: Stage
 }
 
 /** ページから保存するもの。 */
@@ -28,6 +31,19 @@ export type Request =
   /** コアのウィンドウで、ライブラリの許可を変更する */
   | { type: 'allow-libraries' }
   | { type: 'reader'; tabId: number }
+  /** ページで範囲を囲んで撮影する */
+  | { type: 'shot'; tabId: number }
+  /** ページの画像をまとめて保存する画面を重ねる */
+  | { type: 'bulk'; tabId: number }
+  /** コアに Cookie を渡す権限を求める。許されたら true */
+  | { type: 'cookie-permission' }
+  /** 撮影の範囲を選び終えた。rect は表示範囲の中の CSS ピクセルで、null なら表示範囲の全体 */
+  | { type: 'capture'; rect: Rect | null; dpr: number }
+  /** 保存時のウィンドウ（id）で取得したファイルと同じ内容の項目が、library にあるか */
+  | { type: 'duplicates'; id: string; library: string }
+  | { type: 'create-folder'; library: string; name: string }
+  /** 最近使った保存先（新しい順） */
+  | { type: 'recent' }
 
 export interface Responses {
   status: Status
@@ -38,6 +54,44 @@ export interface Responses {
   'open-app': null
   'allow-libraries': null
   reader: null
+  shot: null
+  bulk: null
+  'cookie-permission': boolean
+  capture: null
+  /** where は既存の項目の保存先の名前 */
+  duplicates: { where: string } | null
+  'create-folder': Folder
+  recent: Place[]
+}
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 保存時のウィンドウで、重複したときに選べる動作 */
+export type WindowDuplicate = Exclude<Duplicate, 'skip'>
+
+/** 保存時のウィンドウを開く。id はバックグラウンドが取得と重複の確認を続けるあいだの印 */
+export interface SaveWindow {
+  id: string
+  item: SaveItem
+  name: string
+  place: Place
+  placeLabel: string
+  tags: string[]
+  duplicate: WindowDuplicate
+}
+
+/** 保存時のウィンドウで決めたもの。name は利用者が変更したときだけ入る */
+export interface WindowAnswer {
+  name?: string
+  tags: string[]
+  memo: string
+  place: Place
+  duplicate: WindowDuplicate
 }
 
 /** バックグラウンドから、ページへ送るもの。fetch・read・cancel はページの中での取得で、id ごとに本文を CHUNK ずつ渡す。 */
@@ -49,6 +103,12 @@ export type TabRequest =
   | { type: 'source'; src: string }
   | { type: 'extract' }
   | { type: 'reader' }
+  /** ページに読み込まれているかを確かめる */
+  | { type: 'ping' }
+  | { type: 'shot' }
+  | { type: 'bulk' }
+  /** 保存時のウィンドウ。閉じるまで答えない。キャンセルしたら null */
+  | ({ type: 'save-window' } & SaveWindow)
 
 export interface TabResponses {
   fetch: { head: Head } | { failed: FailureInfo }
@@ -57,7 +117,22 @@ export interface TabResponses {
   source: string | null
   extract: Extracted
   reader: null
+  ping: null
+  shot: null
+  bulk: null
+  'save-window': WindowAnswer | null
 }
+
+/** 一括保存の画面とバックグラウンドをつなぐポートの名前。画面を閉じてポートが切れたら中止する */
+export const BULK_PORT = 'bulk'
+
+/** 一括保存の画面から、バックグラウンドへ送るもの。 */
+export type BulkRequest = { type: 'start'; items: { src: string; alt: string }[]; place: Place } | { type: 'cancel' }
+
+/** バックグラウンドから、一括保存の画面へ送るもの。index は start の items の位置 */
+export type BulkEvent =
+  | { type: 'item'; index: number; state: 'saved' | 'duplicate' | 'failed' }
+  | { type: 'done' }
 
 export interface Extracted {
   title: string

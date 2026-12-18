@@ -59,23 +59,23 @@ function chosenSrcset(img: HTMLImageElement): string {
   return img.getAttribute('srcset') ?? ''
 }
 
-/** srcset の最大の候補。幅の記述子があれば幅で、なければ密度で比べる。 */
-function largestImage(img: HTMLImageElement): string {
+/** srcset の最大の候補。幅の記述子があれば幅で、なければ密度で比べる。w は幅の記述子の値。 */
+export function largestImage(img: HTMLImageElement): { url: string; w?: number } {
   const list = candidates(chosenSrcset(img), img.baseURI)
   const byWidth = list.filter((c) => c.w !== undefined)
-  if (byWidth.length) return byWidth.reduce((a, b) => ((b.w ?? 0) > (a.w ?? 0) ? b : a)).url
+  if (byWidth.length) return byWidth.reduce((a, b) => ((b.w ?? 0) > (a.w ?? 0) ? b : a))
   const src = img.getAttribute('src') ? img.src : ''
   if (src && !list.some((c) => c.x === 1)) list.push({ url: src, x: 1 })
   const best = list.reduce<Candidate | undefined>((a, b) => (!a || b.x > a.x ? b : a), undefined)
-  return best?.url || img.currentSrc || src
+  return { url: best?.url || img.currentSrc || src }
 }
 
 /**
- * 保存するファイルの URL を要素から決める。ドラッグ・右クリック・音声と動画のボタン・本文の抽出のどれもここを通す。
- * サイトごとの URL の書き換えを足すときは、ここで行う。
+ * 保存するファイルの URL を要素から決める。ドラッグ・右クリック・音声と動画のボタン・本文の抽出・一括保存のどれもここを通す。
+ * サイトごとの URL の書き換えは、取得するときに background/import.ts で行う。
  */
 export function sourceOf(el: Element): string {
-  if (el instanceof HTMLImageElement) return largestImage(el)
+  if (el instanceof HTMLImageElement) return largestImage(el).url
   if (el instanceof HTMLMediaElement)
     return el.currentSrc || el.src || el.querySelector<HTMLSourceElement>('source[src]')?.src || ''
   return el.getAttribute('src') ?? ''

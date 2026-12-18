@@ -1,9 +1,12 @@
 import { extract } from './clip/extract.ts'
 import { setupBand } from './content/band.ts'
+import { openBulk } from './content/bulk.ts'
 import { cancelAll, cancelFetch, readFetch, startFetch } from './content/fetch.ts'
 import { setupMedia } from './content/media.ts'
 import { toggleReader } from './content/reader.ts'
 import { removeRoot } from './content/root.ts'
+import { openSaveWindow } from './content/save.ts'
+import { startShot } from './content/shot.ts'
 import { type TabRequest, answer } from './lib/messages.ts'
 import { DEFAULTS, type Settings, load, watch } from './lib/settings.ts'
 import { shownOf, sourceOf } from './lib/source.ts'
@@ -56,6 +59,16 @@ async function reply(m: TabRequest): Promise<unknown> {
     case 'reader':
       toggleReader()
       return null
+    case 'ping':
+      return null
+    case 'shot':
+      startShot(signal)
+      return null
+    case 'bulk':
+      void openBulk(get, signal)
+      return null
+    case 'save-window':
+      return openSaveWindow(m, signal)
   }
 }
 

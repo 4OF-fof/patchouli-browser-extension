@@ -1,7 +1,7 @@
 import { h, icon, replace } from '../lib/dom.ts'
 import { type Request, type SaveItem, ask } from '../lib/messages.ts'
 import { type Place, iconOfPlace } from '../lib/places.ts'
-import type { Settings, Target } from '../lib/settings.ts'
+import { type Settings, type Target, isHidden } from '../lib/settings.ts'
 import { sourceOf } from '../lib/source.ts'
 import { isOurs, root } from './root.ts'
 
@@ -133,7 +133,7 @@ export function setupBand(get: () => Settings, signal: AbortSignal) {
   }
 
   const show = (kind: Kind) => {
-    if (band || !get().band) return
+    if (band || !get().band || isHidden(get().hiddenSites, location.hostname)) return
     band = h(
       'aside',
       { class: 'band', 'aria-label': 'Patchouli に保存' },

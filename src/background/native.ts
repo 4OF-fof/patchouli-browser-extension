@@ -1,15 +1,24 @@
-import type { Status } from '../lib/messages.ts'
+import type { Stage, Status } from '../lib/messages.ts'
 import { Failed, isReason } from '../lib/reasons.ts'
 
 /** Patchouli の CLI（Native Messaging のホスト）を通して、コアと JSON-RPC でやり取りする。 */
+
+const PERMISSIONS = ['item.read', 'item.write', 'asset.create', 'note.create']
+
+/** ページの Cookie を渡してコアにファイルを取得させる権限。hello では求められないので、「Cookie を送信」をオンにするときに permit で求める */
+export const COOKIE_PERMISSION = 'cookie.send'
 
 /** 一覧には許されたライブラリしか出ないので、まだ決めていないライブラリはすべて許可を求める。 */
 const HELLO = {
   name: `Web クリッパー（${__BROWSER__ === 'chrome' ? 'Chrome' : 'Firefox'}）`,
   protocol: '1.0',
-  permissions: ['item.read', 'item.write', 'asset.create', 'note.create'],
+  permissions: PERMISSIONS,
   libraries: '*',
 }
+
+/** コアの JSON-RPC のエラーコード。FAILED は CLI がコアを起動できない・つなげないときにも返す */
+const FAILED = -32000
+const PROTOCOL = -32002
 
 const EVENTS = ['libraries.changed']
 
@@ -32,8 +41,33 @@ interface RpcMessage {
   error?: { code?: number; message?: string; data?: { reason?: unknown; status?: unknown; retryAfter?: unknown } }
 }
 
+/** コアが返した、理由のない失敗。 */
+class RpcFailure extends Error {
+  constructor(
+    message: string,
+    readonly code: number | undefined,
+  ) {
+    super(message)
+  }
+}
+
 /** ホストはあるが、hello を断られた。ほかのホストは試さない。 */
-class Refused extends Error {}
+class Refused extends Error {
+  constructor(
+    message: string,
+    readonly stage: Stage,
+  ) {
+    super(message)
+  }
+}
+
+/** hello を断られたときに止まった段。口の版が合わなければ Patchouli の更新が要る。 */
+function stageOf(e: Error): Stage {
+  const code = e instanceof RpcFailure ? e.code : undefined
+  if (code === FAILED) return 'start'
+  if (code === PROTOCOL) return 'install'
+  return 'allow'
+}
 
 let port: Port | undefined
 let status: Status = { state: 'offline' }
@@ -90,7 +124,7 @@ function receive(msg: RpcMessage) {
 function errorOf(error: NonNullable<RpcMessage['error']>): Error {
   const message = error.message ?? 'Patchouli でエラーが発生しました'
   const d = error.data
-  if (!d || !isReason(d.reason)) return new Error(message)
+  if (!d || !isReason(d.reason)) return new RpcFailure(message, error.code)
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
   const status = num(d.status)
   const retryAfter = num(d.retryAfter)
@@ -127,7 +161,7 @@ function tryHost(host: string): Promise<void> {
       dropped(p, message)
       if (port === p) {
         port = undefined
-        setStatus({ state: 'offline', error: message })
+        setStatus({ state: 'offline', error: message, stage: 'start' })
       }
       if (!settled) {
         settle()
@@ -146,7 +180,7 @@ function tryHost(host: string): Promise<void> {
         if (settled) return
         settle()
         p.disconnect()
-        reject(new Refused(e.message))
+        reject(new Refused(e.message, stageOf(e)))
       },
     )
   })
@@ -165,12 +199,12 @@ export function open(): Promise<void> {
       } catch (e) {
         last = e instanceof Error ? e.message : String(e)
         if (e instanceof Refused) {
-          setStatus({ state: 'offline', error: last, unregistered: last.includes('登録されていません') })
+          setStatus({ state: 'offline', error: last, stage: e.stage })
           throw e
         }
       }
     }
-    setStatus({ state: 'offline', error: last, unregistered: true })
+    setStatus({ state: 'offline', error: last, stage: 'install' })
     throw new Error('Patchouli に接続できません')
   })().finally(() => {
     opening = undefined
@@ -182,6 +216,41 @@ export async function call<T = unknown>(method: string, params: object = {}): Pr
   await open()
   if (!port) throw new Error('Patchouli に接続できません')
   return (await send(port, method, params)) as T
+}
+
+/** コアの窓で権限の追加を求める。許されたら true。一度許した権限は、つなぎ直しても残る。 */
+export async function permit(permission: string): Promise<boolean> {
+  const r = await call<{ permissions: string[] }>('permissions.request', { permissions: [permission] })
+  return r.permissions.includes(permission)
+}
+
+/** コアの窓を開く。接続を断られていても許可を変えられるよう、つながっていなければ名乗らずに送る。 */
+export async function showWindow(params: object = {}): Promise<void> {
+  if (port && status.state === 'connected') {
+    await send(port, 'window.show', params)
+    return
+  }
+  let last: unknown = new Error('Patchouli に接続できません')
+  for (const host of __HOSTS__) {
+    const p = browser.runtime.connectNative(host)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        p.onMessage.addListener((m: object) => receive(m as RpcMessage))
+        p.onDisconnect.addListener(() => {
+          const message = p.error?.message ?? browser.runtime.lastError?.message ?? 'Patchouli との接続が切れました'
+          dropped(p, message)
+          reject(new Error(message))
+        })
+        send(p, 'window.show', params).then(() => resolve(), reject)
+      })
+      p.disconnect()
+      return
+    } catch (e) {
+      last = e
+      p.disconnect()
+    }
+  }
+  throw last
 }
 
 /** コアの Popup で知らせる。つながっていなければ出せないので、失敗は捨てる。 */

@@ -7,12 +7,15 @@ export interface TagFieldOptions {
   /** chips は「タグを追加」を押すと入力欄に変わる。box は枠の中に常に入力欄を置く */
   variant: 'chips' | 'box'
   id?: string
+  /** 並べるものの呼び名。既定は「タグ」 */
+  noun?: string
 }
 
 const MAX_SUGGESTIONS = 8
 
 /** タグの入力欄。Enter か読点で追加し、候補は Patchouli のタグから出す。 */
 export function tagField(o: TagFieldOptions): { el: HTMLElement; set: (tags: string[]) => void } {
+  const noun = o.noun ?? 'タグ'
   let tags = [...o.value]
   let editing = o.variant === 'box'
   let active = -1
@@ -21,7 +24,7 @@ export function tagField(o: TagFieldOptions): { el: HTMLElement; set: (tags: str
   const input = h('input', {
     type: 'text',
     class: 'tags-input',
-    placeholder: 'タグを追加',
+    placeholder: `${noun}を追加`,
     autocomplete: 'off',
     id: o.id,
     'aria-autocomplete': 'list',
@@ -108,7 +111,7 @@ export function tagField(o: TagFieldOptions): { el: HTMLElement; set: (tags: str
     }
   })
 
-  const more = h('button', { type: 'button', class: 'chip-add' }, icon('plus', 12, { stroke: 2 }), 'タグを追加')
+  const more = h('button', { type: 'button', class: 'chip-add' }, icon('plus', 12, { stroke: 2 }), `${noun}を追加`)
   more.addEventListener('click', () => {
     editing = true
     renderTail()
@@ -126,7 +129,7 @@ export function tagField(o: TagFieldOptions): { el: HTMLElement; set: (tags: str
     const chips = tags.map((t) => {
       const remove = h(
         'button',
-        { type: 'button', class: 'chip-remove', 'aria-label': `タグ「${t}」を削除` },
+        { type: 'button', class: 'chip-remove', 'aria-label': `${noun}「${t}」を削除` },
         icon('x', 12, { stroke: 2 }),
       )
       remove.addEventListener('click', () => commit(tags.filter((x) => x !== t)))
