@@ -540,7 +540,23 @@ function createMenus() {
   })
 }
 
+/**
+ * 入れる前から開いていたタブに content script を読み込む。Chrome は入れたときも更新したときも開いているタブに読み込まず、
+ * 更新すると前の版を残す。前の版は帯を出せても保存を送れないので、読み込んだものが止めて引き継ぐ。
+ */
+async function injectOpenTabs() {
+  const tabs = await browser.tabs.query({})
+  await Promise.all(
+    tabs
+      .filter((t) => t.id !== undefined && !t.discarded)
+      .map((t) =>
+        browser.scripting.executeScript({ target: { tabId: t.id as number }, files: ['content.js'] }).catch(() => {}),
+      ),
+  )
+}
+
 browser.runtime.onInstalled.addListener(createMenus)
+browser.runtime.onInstalled.addListener(() => void injectOpenTabs())
 browser.runtime.onStartup.addListener(createMenus)
 
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
