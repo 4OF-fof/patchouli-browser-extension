@@ -26,10 +26,8 @@ export interface FileJob {
   page: Page
   place: Place
   tags: string[]
-  /** 名前を決める手がかり（alt やページの題名） */
-  fallback: string
-  /** 利用者が決めた名前。省くとコアが決める */
-  name?: string
+  /** 名前。利用者が決めていなければページの題名から作る。拡張子はコアが中身に合わせて付ける */
+  name: string
   duplicate?: Duplicate
   signal?: AbortSignal
 }
@@ -157,9 +155,9 @@ async function fetchFrom(ctx: Context, at: string): Promise<Omit<Fetched, 'rewri
   throw last
 }
 
-/** 取得したファイルを取り込む。名前は利用者が決めていなければコアが手がかりから決める。 */
+/** 取得したファイルを取り込む。 */
 async function importFetched(f: Fetched, job: FileJob): Promise<Item> {
-  const { kind, page, place, tags, fallback, name, duplicate, signal } = job
+  const { kind, page, place, tags, name, duplicate, signal } = job
   signal?.throwIfAborted()
   const pageUrl = cleanUrl(page.url, (await loadSettings()).trackingParams)
   const final = f.final && f.final !== f.src ? f.final : undefined
@@ -167,7 +165,7 @@ async function importFetched(f: Fetched, job: FileJob): Promise<Item> {
     upload: f.upload,
     ...(f.disposition && { disposition: f.disposition }),
     ...(f.web && { file: f.src, ...(f.final && { final: f.final }) }),
-    ...(name ? { name } : fallback && { fallback }),
+    name,
     ...(f.type && { type: f.type }),
     expect: kind,
     ...(pageUrl && { url: pageUrl }),

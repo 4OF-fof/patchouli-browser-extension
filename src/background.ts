@@ -1,4 +1,4 @@
-import { displayName, safeName } from './background/files.ts'
+import { safeName } from './background/files.ts'
 import {
   type Fetched,
   type FileJob,
@@ -83,6 +83,9 @@ const hostOf = (url: string | undefined) => {
   }
 }
 
+/** ページの題名か、なければホストから作る名前。Web のファイルの名前は CDN の長い ID や「image」のようなものが多いので使わない。 */
+const pageName = (page: Page, fallback: string) => safeName(page.title ?? '') || hostOf(page.url) || fallback
+
 async function libraries(): Promise<Library[]> {
   const list = await native.call<Library[]>('libraries.list')
   return list.map(({ id, name, secret, locked }) => ({ id, name, secret, locked }))
@@ -162,7 +165,7 @@ async function clipMarkdown(job: MarkdownJob, name: string, o: Options): Promise
     let embed = m.html
     if (s.clipMedia[m.kind] === 'download') {
       try {
-        const file: FileJob = { src: m.src, kind: m.kind, page, place, tags: [], fallback: m.alt || name, signal }
+        const file: FileJob = { src: m.src, kind: m.kind, page, place, tags: [], name, signal }
         const it = await importFile({ ...file, duplicate: o.duplicate })
         embed = `![${escapeAlt(it.name)}](patchouli:${it.id})`
       } catch {
@@ -183,11 +186,11 @@ async function clipMarkdown(job: MarkdownJob, name: string, o: Options): Promise
 }
 
 function nameOf(job: Job): string {
-  if (job.type === 'markdown') return safeName(job.page.title ?? '') || hostOf(job.page.url) || 'ノート'
-  if (job.type === 'shot') return safeName(job.page.title ?? '') || hostOf(job.page.url) || 'スクリーンショット'
+  if (job.type === 'markdown') return pageName(job.page, 'ノート')
+  if (job.type === 'shot') return pageName(job.page, 'スクリーンショット')
   const { item } = job
   if (item.kind === 'url') return (item.title && item.title.length <= 100 && safeName(item.title)) || hostOf(item.url) || item.url
-  return displayName(item.src, safeName(item.alt || job.page.title || '') || item.kind)
+  return pageName(job.page, item.kind)
 }
 
 async function addLink(url: string, name: string, page: Page, place: Place, tags: string[]): Promise<Item> {
@@ -238,9 +241,8 @@ async function save(job: Job, name: string, o: Options): Promise<Saved> {
   const { item, page, place, tags } = job
   if (item.kind === 'url') return { item: await addLink(item.url, o.name ?? linkName(item.title), page, place, tags) }
   try {
-    const fallback = item.alt || page.title || item.kind
-    const file: FileJob = { src: item.src, kind: item.kind, page, place, tags, fallback, signal: o.signal }
-    return { item: await importFile({ ...file, name: o.name, duplicate: o.duplicate }, o.fetched) }
+    const file: FileJob = { src: item.src, kind: item.kind, page, place, tags, name: o.name ?? name, signal: o.signal }
+    return { item: await importFile({ ...file, duplicate: o.duplicate }, o.fetched) }
   } catch (e) {
     if (!(e instanceof Streaming) || !page.url) throw e
     return { item: await addLink(page.url, linkName(page.title), page, place, tags), stream: true }
@@ -305,11 +307,11 @@ async function viaWindow(job: ItemJob, s: Settings): Promise<boolean> {
   const { item, page } = job
   const id = crypto.randomUUID()
   const ctl = new AbortController()
-  const fallback = item.kind === 'url' ? '' : item.alt || page.title || item.kind
+  const shown = nameOf(job)
   const fetched =
     item.kind === 'url'
       ? undefined
-      : fetchFile({ src: item.src, kind: item.kind, page, place: job.place, tags: job.tags, fallback, signal: ctl.signal })
+      : fetchFile({ src: item.src, kind: item.kind, page, place: job.place, tags: job.tags, name: shown, signal: ctl.signal })
   fetched?.catch(() => {})
   windows.set(id, fetched)
   const opened = Date.now()
@@ -321,7 +323,7 @@ async function viaWindow(job: ItemJob, s: Settings): Promise<boolean> {
         type: 'save-window',
         id,
         item,
-        name: nameOf(job),
+        name: shown,
         place: job.place,
         placeLabel: await labelOf(job.place),
         tags: job.tags,
@@ -470,14 +472,14 @@ async function saveAll(port: browser.runtime.Port, { items, place }: Extract<Bul
   const tab = port.sender?.tab
   const page: Page = { tabId: tab?.id, frameId: port.sender?.frameId ?? 0, url: tab?.url, title: tab?.title }
   const n = { saved: 0, duplicate: 0, failed: 0 }
+  const name = pageName(page, 'image')
   let next = 0
   const worker = async () => {
     for (let index = next++; index < items.length && !signal.aborted; index = next++) {
       const it = items[index]
       if (!it) continue
       try {
-        const fallback = it.alt || page.title || 'image'
-        const job: FileJob = { src: it.src, kind: 'image', page, place, tags: s.tags, fallback, signal }
+        const job: FileJob = { src: it.src, kind: 'image', page, place, tags: s.tags, name, signal }
         const got = await importFile({ ...job, duplicate: s.duplicate })
         const state = got.duplicate && s.duplicate !== 'both' ? 'duplicate' : 'saved'
         n[state]++
