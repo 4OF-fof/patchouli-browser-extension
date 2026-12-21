@@ -1,7 +1,7 @@
 import { h, icon, replace } from '../lib/dom.ts'
 import { BULK_PORT, type BulkEvent, type BulkRequest } from '../lib/messages.ts'
 import { type Place, iconOfPlace } from '../lib/places.ts'
-import type { Settings } from '../lib/settings.ts'
+import { type Settings, placeFor, placeLabelFor } from '../lib/settings.ts'
 import { largestImage } from '../lib/source.ts'
 import { Catalog, openPicker } from './picker.ts'
 import { root } from './root.ts'
@@ -137,7 +137,7 @@ export async function openBulk(get: () => Settings, signal: AbortSignal) {
   if (closeOpen || signal.aborted) return
   const found = collect()
   const catalog = new Catalog()
-  let place: Place = get().place
+  let place: Place = placeFor(get(), 'image')
   let port: browser.runtime.Port | undefined
   let batch: Found[] = []
   let saving = false
@@ -148,7 +148,7 @@ export async function openBulk(get: () => Settings, signal: AbortSignal) {
   const count = h('span', { class: 'bk-n', role: 'status' })
   const allBtn = h('button', { type: 'button', class: 'text-btn' })
   const placeIcon = h('span', { class: 'select-icon' }, icon(iconOfPlace(place), 14, { stroke: 2 }))
-  const placeValue = h('span', { class: 'select-value' }, get().placeLabel || '保存先を選択')
+  const placeValue = h('span', { class: 'select-value' }, placeLabelFor(get(), 'image') || '保存先を選択')
   const placeBtn = h(
     'button',
     { type: 'button', class: 'select bk-place', 'aria-haspopup': 'dialog', 'aria-label': '保存先' },

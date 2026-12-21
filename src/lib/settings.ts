@@ -7,6 +7,16 @@ export interface Target extends Place {
   sub: string
 }
 
+/** 保存先を分けられる種類。shot は撮影した画像 */
+export type PlaceKind = 'url' | 'image' | 'video' | 'audio' | 'note' | 'shot'
+
+export const PLACE_KINDS: readonly PlaceKind[] = ['url', 'image', 'video', 'audio', 'note', 'shot']
+
+/** 表示名を添えた保存先。表示名は Patchouli につながる前にも表示できるよう覚えておく */
+export interface LabeledPlace extends Place {
+  label: string
+}
+
 /** URL の書き換えの規則。host（とそのサブドメイン）の URL で、最初の find を replace に置き換える。 */
 export interface Rule {
   on: boolean
@@ -22,6 +32,8 @@ export interface Settings {
   place: Place
   /** place の表示名。Patchouli につながる前にも表示できるよう覚えておく */
   placeLabel: string
+  /** 種類ごとの保存先。ない種類は place に入れる */
+  kindPlaces: Partial<Record<PlaceKind, LabeledPlace>>
   tags: string[]
   band: boolean
   mediaButton: boolean
@@ -47,6 +59,7 @@ export const MAX_TARGETS = 8
 export const DEFAULTS: Settings = {
   place: UNSET,
   placeLabel: '',
+  kindPlaces: {},
   tags: [],
   band: true,
   mediaButton: true,
@@ -77,11 +90,24 @@ const isRule = (r: unknown): r is Rule => {
   )
 }
 
+function kindPlaces(v: unknown): Settings['kindPlaces'] {
+  if (typeof v !== 'object' || v === null) return {}
+  const out: Settings['kindPlaces'] = {}
+  for (const k of PLACE_KINDS) {
+    const p = (v as Record<string, unknown>)[k]
+    if (!isPlace(p)) continue
+    const label = (p as Partial<LabeledPlace>).label
+    out[k] = { library: p.library, folder: p.folder ?? null, label: typeof label === 'string' ? label : '' }
+  }
+  return out
+}
+
 function fill(v: unknown): Settings {
   const s: Settings = { ...DEFAULTS, ...(v as Partial<Settings> | undefined) }
   return {
     ...s,
     place: isPlace(s.place) ? s.place : UNSET,
+    kindPlaces: kindPlaces(s.kindPlaces),
     targets: Array.isArray(s.targets) ? s.targets.filter(isPlace) : [],
     duplicate: ['use', 'both', 'skip'].includes(s.duplicate) ? s.duplicate : DEFAULTS.duplicate,
     hiddenSites: texts(s.hiddenSites),
@@ -108,6 +134,15 @@ export async function restore(v: object): Promise<Settings> {
   await browser.storage.local.set({ [KEY]: next })
   return next
 }
+
+/** kind を保存する既定の場所。 */
+export function placeFor(s: Settings, kind: PlaceKind): Place {
+  const k = s.kindPlaces[kind]
+  return k ? { library: k.library, folder: k.folder } : s.place
+}
+
+/** placeFor の表示名として覚えているもの。 */
+export const placeLabelFor = (s: Settings, kind: PlaceKind) => s.kindPlaces[kind]?.label ?? s.placeLabel
 
 /** host が hiddenSites のサイト（とそのサブドメイン）か。 */
 export const isHidden = (hiddenSites: string[], host: string) => {

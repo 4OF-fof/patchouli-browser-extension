@@ -25,7 +25,8 @@ export type Request =
   | { type: 'status' }
   | { type: 'libraries' }
   | { type: 'places'; library: string }
-  | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place; tags: string[] }
+  /** place が null なら、URL とノートそれぞれの既定の保存先に入れる */
+  | { type: 'clip'; mode: 'url' | 'markdown'; tabId: number; place: Place | null; tags: string[] }
   | { type: 'save'; item: SaveItem; target?: Place }
   | { type: 'open-app' }
   /** コアのウィンドウで、ライブラリの許可を変更する */

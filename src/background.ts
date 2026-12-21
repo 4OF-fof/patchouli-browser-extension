@@ -37,7 +37,13 @@ import {
   placeParams,
 } from './lib/places.ts'
 import { failureText, streamText } from './lib/reasons.ts'
-import { type Duplicate, type Settings, load as loadSettings, save as saveSettings } from './lib/settings.ts'
+import {
+  type Duplicate,
+  type Settings,
+  load as loadSettings,
+  placeFor,
+  save as saveSettings,
+} from './lib/settings.ts'
 import { cleanUrl } from './lib/tracking.ts'
 
 interface ItemJob {
@@ -105,7 +111,8 @@ async function refreshLabels() {
   const libs = await libraries()
   const s = await loadSettings()
   const loaded = new Map<string, Folder[]>()
-  for (const id of new Set([s.place, ...s.targets].filter((p) => p.folder).map((p) => p.library))) {
+  const all = [s.place, ...Object.values(s.kindPlaces), ...s.targets]
+  for (const id of new Set(all.filter((p) => p.folder).map((p) => p.library))) {
     if (!libs.some((l) => l.id === id && !l.locked)) continue
     const f = await folders(id).catch(() => undefined)
     if (f) loaded.set(id, f)
@@ -124,9 +131,20 @@ async function refreshLabels() {
     changed = true
     return { ...t, ...d }
   })
-  const k = known(s.place)
-  const placeLabel = k ? placeName(k.lib, k.f, s.place) : s.placeLabel
-  if (changed || placeLabel !== s.placeLabel) await saveSettings({ targets, placeLabel })
+  const labelOf = (p: Place, label: string) => {
+    const k = known(p)
+    return k ? placeName(k.lib, k.f, p) : label
+  }
+  const placeLabel = labelOf(s.place, s.placeLabel)
+  if (placeLabel !== s.placeLabel) changed = true
+  const kindPlaces = Object.fromEntries(
+    Object.entries(s.kindPlaces).map(([kind, p]) => {
+      const label = labelOf(p, p.label)
+      if (label !== p.label) changed = true
+      return [kind, { ...p, label }]
+    }),
+  )
+  if (changed) await saveSettings({ targets, placeLabel, kindPlaces })
 }
 
 async function labelOf(p: Place): Promise<string> {
@@ -380,8 +398,10 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
     case 'clip': {
       const tab = await browser.tabs.get(msg.tabId)
       const page: Page = { tabId: tab.id, frameId: 0, url: tab.url, title: tab.title }
-      const { place, tags } = msg
-      const { duplicate } = await loadSettings()
+      const { tags } = msg
+      const s = await loadSettings()
+      const { duplicate } = s
+      const place = msg.place ?? placeFor(s, msg.mode === 'markdown' ? 'note' : 'url')
       if (msg.mode === 'markdown') void run({ type: 'markdown', page, place, tags }, { duplicate })
       else if (tab.url)
         void run({ type: 'item', item: { kind: 'url', url: tab.url, title: tab.title }, page, place, tags }, { duplicate })
@@ -395,7 +415,7 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
         url: sender.tab?.url ?? sender.url,
         title: sender.tab?.title,
       }
-      return saveOne({ type: 'item', item: msg.item, page, place: msg.target ?? s.place, tags: s.tags }, s)
+      return saveOne({ type: 'item', item: msg.item, page, place: msg.target ?? placeFor(s, msg.item.kind), tags: s.tags }, s)
     }
     case 'reader':
       await toggleReader(msg.tabId)
@@ -416,7 +436,13 @@ async function handle(msg: Request, sender: browser.runtime.MessageSender): Prom
         await native.notice('error', `撮影に失敗しました：${errorText(e)}`)
         return null
       }
-      const shot: ShotJob = { type: 'shot', bytes, page: { ...page(tab.id), url: tab.url, title: tab.title }, place: s.place, tags: s.tags }
+      const shot: ShotJob = {
+        type: 'shot',
+        bytes,
+        page: { ...page(tab.id), url: tab.url, title: tab.title },
+        place: placeFor(s, 'shot'),
+        tags: s.tags,
+      }
       void run(shot, { duplicate: s.duplicate })
       return null
     }
@@ -562,7 +588,7 @@ browser.runtime.onStartup.addListener(createMenus)
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const s = await loadSettings()
   const page: Page = { tabId: tab?.id, frameId: info.frameId, url: info.pageUrl ?? tab?.url, title: tab?.title }
-  const job = (item: SaveItem): ItemJob => ({ type: 'item', item, page, place: s.place, tags: s.tags })
+  const job = (item: SaveItem): ItemJob => ({ type: 'item', item, page, place: placeFor(s, item.kind), tags: s.tags })
   if (info.menuItemId === 'save-media' && info.srcUrl) {
     const kind = info.mediaType === 'audio' || info.mediaType === 'video' ? info.mediaType : 'image'
     const src = (await askTab(page, { type: 'source', src: info.srcUrl }).catch(() => null)) || info.srcUrl

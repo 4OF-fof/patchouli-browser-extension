@@ -211,6 +211,9 @@ body {
   width: 220px;
   flex: none;
 }
+.select-default {
+  color: var(--muted);
+}
 
 .targets-section.off,
 .row.off {

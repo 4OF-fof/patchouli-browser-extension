@@ -15,6 +15,8 @@ export interface PlaceMenuOptions {
   /** メニューを置く場所。既定は body */
   container?: ParentNode
   onPick: (p: Place) => void
+  /** 1 段目の先頭に置く、保存先を決めずに既定へ任せる行。current なら印を付ける */
+  reset?: { label: string; current: boolean; run: () => void }
   /** 1 段目の最後に置く、ほかのライブラリを許可する操作 */
   onAllow?: () => void
   onClose?: () => void
@@ -156,6 +158,25 @@ export function openPlaceMenu(o: PlaceMenuOptions): () => void {
       (rows) => {
         if (!menu.isConnected) return
         waiting.remove()
+        if (!parent && o.reset) {
+          const { label, current, run } = o.reset
+          const reset = h(
+            'button',
+            { type: 'button', class: 'menu-row', role: 'menuitem' },
+            h('span', { class: 'menu-icon' }),
+            h('span', { class: 'menu-label' }, label),
+            current && icon('check', 14, { class: 'menu-check', stroke: 2 }),
+          )
+          reset.addEventListener('pointerenter', () => {
+            for (const x of rowsIn(menu)) x.classList.remove('open')
+            trimTo(1)
+          })
+          reset.addEventListener('click', () => {
+            close()
+            run()
+          })
+          menu.append(reset, h('div', { class: 'menu-sep', role: 'separator' }))
+        }
         if (!rows.length) menu.append(note('許可されたライブラリがありません'))
         fill(rows)
         if (!parent && o.onAllow) {

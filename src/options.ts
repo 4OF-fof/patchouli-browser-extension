@@ -1,8 +1,18 @@
 import { addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type Status, ask, errorText } from './lib/messages.ts'
 import { type PlaceMenuOptions, openPlaceMenu } from './lib/menu.ts'
-import { type Library, type Places, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
-import { MAX_TARGETS, type Settings, type Target, load, restore, save, watch } from './lib/settings.ts'
+import { type Library, type Place, type Places, describe, iconOfPlace, placeName, samePlace } from './lib/places.ts'
+import {
+  MAX_TARGETS,
+  PLACE_KINDS,
+  type PlaceKind,
+  type Settings,
+  type Target,
+  load,
+  restore,
+  save,
+  watch,
+} from './lib/settings.ts'
 import { NOT_REGISTERED, STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
 import { rulesPage } from './options/rules.ts'
@@ -36,6 +46,15 @@ function choice<T extends string>(labelId: string, options: readonly (readonly [
 }
 
 const SETTINGS_FILE = 'patchouli-clipper-settings.json'
+
+const KIND_LABEL: Record<PlaceKind, string> = {
+  url: 'URL',
+  image: '画像',
+  video: '動画',
+  audio: '音声',
+  note: 'ノート',
+  shot: 'スクリーンショット',
+}
 
 async function main() {
   let settings: Settings = await load()
@@ -101,7 +120,7 @@ async function main() {
     ask({ type: 'open-app' }).catch(showError)
   })
 
-  const menu = (anchor: HTMLElement, o: Pick<PlaceMenuOptions, 'current' | 'disabledLabel' | 'onPick'>) => {
+  const menu = (anchor: HTMLElement, o: Pick<PlaceMenuOptions, 'current' | 'disabledLabel' | 'onPick' | 'reset'>) => {
     if (!libraries) return
     openPlaceMenu({
       ...o,
@@ -114,6 +133,10 @@ async function main() {
   }
 
   // 既定の保存先
+  const nameOf = (p: Place) => {
+    const library = libraries?.find((l) => l.id === p.library)
+    return placeName(library, places.get(p.library)?.folders, p)
+  }
   const placeValue = h('span', { class: 'select-value' })
   const placeBtn = h(
     'button',
@@ -124,12 +147,34 @@ async function main() {
   placeBtn.addEventListener('click', () =>
     menu(placeBtn, {
       current: settings.place,
-      onPick: (p) => {
-        const library = libraries?.find((l) => l.id === p.library)
-        void update({ place: p, placeLabel: placeName(library, places.get(p.library)?.folders, p) })
-      },
+      onPick: (p) => void update({ place: p, placeLabel: nameOf(p) }),
     }),
   )
+  // 種類ごとの保存先。選ばない種類は既定の保存先に入れる
+  const kindRows = PLACE_KINDS.map((kind) => {
+    const value = h('span', { class: 'select-value' })
+    const btn = h(
+      'button',
+      { type: 'button', class: 'select row-control', 'aria-labelledby': `place-${kind}`, 'aria-haspopup': 'menu' },
+      value,
+      icon('chevronDown', 14, { stroke: 2 }),
+    )
+    btn.addEventListener('click', () => {
+      const { [kind]: current, ...rest } = settings.kindPlaces
+      menu(btn, {
+        current,
+        reset: { label: '既定と同じ', current: !current, run: () => void update({ kindPlaces: rest }) },
+        onPick: (p) => void update({ kindPlaces: { ...settings.kindPlaces, [kind]: { ...p, label: nameOf(p) } } }),
+      })
+    })
+    const sync = () => {
+      const p = settings.kindPlaces[kind]
+      value.textContent = p ? nameOf(p) || p.label : '既定と同じ'
+      value.classList.toggle('select-default', !p)
+      btn.disabled = !libraries
+    }
+    return { el: row(h('span', { class: 'row-label', id: `place-${kind}` }, KIND_LABEL[kind]), btn), sync }
+  })
   const tags = tagField({
     value: settings.tags,
     variant: 'box',
@@ -270,6 +315,7 @@ async function main() {
     section(
       '既定の保存先',
       row(h('span', { class: 'row-label', id: 'default-place' }, '保存先'), placeBtn),
+      ...kindRows.map((r) => r.el),
       row(h('label', { class: 'row-label', for: 'default-tag' }, 'タグ'), tags.el),
     ),
     section(
@@ -443,11 +489,9 @@ async function main() {
 
   function render() {
     const p = settings.place
-    const library = libraries?.find((l) => l.id === p.library)
-    placeValue.textContent = !p.library
-      ? '未選択'
-      : placeName(library, places.get(p.library)?.folders, p) || settings.placeLabel
+    placeValue.textContent = !p.library ? '未選択' : nameOf(p) || settings.placeLabel
     placeBtn.disabled = !libraries
+    for (const r of kindRows) r.sync()
     tags.set(settings.tags)
     saveWindowSwitch.sync()
     duplicateChoice.sync(settings.duplicate)
@@ -481,9 +525,10 @@ async function main() {
       showError(e)
     }
     render()
-    const library = libraries?.find((l) => l.id === settings.place.library)
-    if (library && !library.locked) {
-      await loadPlaces(library.id).catch(() => {})
+    const used = new Set([settings.place, ...Object.values(settings.kindPlaces)].map((p) => p.library))
+    const open = libraries?.filter((l) => used.has(l.id) && !l.locked) ?? []
+    if (open.length) {
+      await Promise.all(open.map((l) => loadPlaces(l.id).catch(() => {})))
       render()
     }
   }

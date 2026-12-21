@@ -2,7 +2,7 @@ import { type IconName, addStyle, h, icon, replace } from './lib/dom.ts'
 import { type Broadcast, type Stage, type Status, ask, errorText } from './lib/messages.ts'
 import { openPlaceMenu } from './lib/menu.ts'
 import { type Library, type Place, type Places, iconOfPlace, placeName, samePlace } from './lib/places.ts'
-import { isHidden, load as loadSettings, save as saveSettings } from './lib/settings.ts'
+import { isHidden, load as loadSettings, placeFor, placeLabelFor, save as saveSettings } from './lib/settings.ts'
 import { STATE_COLOR, STATE_LABEL, WAITING_HINT } from './lib/status.ts'
 import { tagField } from './lib/tags.ts'
 import popupCss from './styles/popup.css'
@@ -13,6 +13,10 @@ addStyle(document, tokensCss, uiCss, popupCss)
 
 const sentence = (s: string) => (/[。.!?！？]$/.test(s) ? s : `${s}。`)
 
+type Mode = 'url' | 'markdown'
+
+const KIND = { url: 'url', markdown: 'note' } as const
+
 const STEPS: [Stage, string][] = [
   ['install', 'Patchouli のインストール'],
   ['start', 'Patchouli の起動'],
@@ -22,7 +26,10 @@ const STEPS: [Stage, string][] = [
 async function main() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
   let settings = await loadSettings()
-  let place: Place = settings.place
+  /** URL とノートの既定の保存先が違えば、保存先の欄は「種類ごと」（null）から始める */
+  const split = !samePlace(placeFor(settings, 'url'), placeFor(settings, 'note'))
+  let place: Place | null = split ? null : placeFor(settings, 'url')
+  const target = (mode: Mode) => place ?? placeFor(settings, KIND[mode])
   let tags = [...settings.tags]
   let libraries: Library[] | undefined
   const places = new Map<string, Places>()
@@ -82,8 +89,18 @@ async function main() {
       libraries,
       load: loadPlaces,
       anchor: placeBtn,
-      current: place,
+      ...(place && { current: place }),
       mode: 'drill',
+      ...(split && {
+        reset: {
+          label: '種類ごと',
+          current: !place,
+          run: () => {
+            place = null
+            renderPlace()
+          },
+        },
+      }),
       onPick: (p) => {
         place = p
         renderPlace()
@@ -91,12 +108,19 @@ async function main() {
       onAllow: () => allowLibraries('Patchouli の表示に失敗しました'),
     })
   })
+  /** 保存先の名前。ライブラリを読み込む前は、設定に覚えている名前を使う */
+  const nameOf = (p: Place) => {
+    const library = libraries?.find((l) => l.id === p.library)
+    const stored = Object.values(KIND).find((k) => samePlace(p, placeFor(settings, k)))
+    return (
+      placeName(library, places.get(p.library)?.folders, p) ||
+      (!p.library ? '未選択' : stored ? placeLabelFor(settings, stored) : '')
+    )
+  }
   const renderPlace = () => {
-    const library = libraries?.find((l) => l.id === place.library)
-    const name = placeName(library, places.get(place.library)?.folders, place)
-    replace(placeIcon, icon(iconOfPlace(place), 14, { stroke: 2 }))
-    placeValue.textContent =
-      name || (!place.library ? '未選択' : samePlace(place, settings.place) ? settings.placeLabel : '')
+    replace(placeIcon, place && icon(iconOfPlace(place), 14, { stroke: 2 }))
+    placeValue.textContent = place ? nameOf(place) : '種類ごと'
+    for (const c of [urlCard, mdCard]) c.sub.textContent = place ? c.text : nameOf(target(c.mode))
     placeBtn.disabled = !libraries
     renderActions()
   }
@@ -104,13 +128,13 @@ async function main() {
   const tagsField = tagField({
     value: tags,
     variant: 'chips',
-    suggestions: () => places.get(place.library)?.tags ?? [],
+    suggestions: () => [...new Set((['url', 'markdown'] as const).flatMap((m) => places.get(target(m).library)?.tags ?? []))],
     onChange: (t) => {
       tags = t
     },
   })
 
-  const clip = async (mode: 'url' | 'markdown') => {
+  const clip = async (mode: Mode) => {
     if (!tab?.id) return
     try {
       await ask({ type: 'clip', mode, tabId: tab.id, place, tags })
@@ -119,19 +143,21 @@ async function main() {
       renderError(errorText(e))
     }
   }
-  const card = (mode: 'url' | 'markdown', name: string, sub: string) => {
+  /** 保存の操作。2 行目は、保存先が種類ごとならその保存先、そうでなければ text */
+  const card = (mode: Mode, name: string, text: string) => {
+    const sub = h('span', { class: 'card-sub' }, text)
     const b = h(
       'button',
       { type: 'button', class: 'card' },
       icon(mode === 'url' ? 'link' : 'note', 20, { stroke: 1.5, class: 'card-icon' }),
-      h('span', { class: 'card-text' }, h('span', { class: 'card-name' }, name), h('span', { class: 'card-sub' }, sub)),
+      h('span', { class: 'card-text' }, h('span', { class: 'card-name' }, name), sub),
     )
     b.addEventListener('click', () => void clip(mode))
-    return b
+    return { mode, b, sub, text }
   }
   const urlCard = card('url', 'URL で保存', 'ショートカット（.url）')
   const mdCard = card('markdown', 'Markdown で保存', '本文を抽出したノート')
-  const actions = h('section', { class: 'actions' }, urlCard, mdCard)
+  const actions = h('section', { class: 'actions' }, urlCard.b, mdCard.b)
 
   // 撮影と一括保存はページの上で続けるので、送ったらすぐに閉じてページに戻す
   const tool = (type: 'shot' | 'bulk', name: IconName, label: string) => {
@@ -225,9 +251,8 @@ async function main() {
   }
 
   function renderActions() {
-    const ready = status.state === 'connected' && !!place.library && web
-    urlCard.disabled = !ready
-    mdCard.disabled = !ready
+    const ready = status.state === 'connected' && web
+    for (const c of [urlCard, mdCard]) c.b.disabled = !ready || !target(c.mode).library
   }
 
   /** 未接続のときの段。止まった段より前は済み、後はまだ確かめていない。 */
@@ -306,9 +331,10 @@ async function main() {
       libraries = undefined
     }
     renderPlace()
-    const library = libraries?.find((l) => l.id === place.library)
-    if (library && !library.locked && !places.has(library.id)) {
-      await loadPlaces(library.id).catch(() => {})
+    const used = new Set([target('url').library, target('markdown').library])
+    const open = libraries?.filter((l) => used.has(l.id) && !l.locked && !places.has(l.id)) ?? []
+    if (open.length) {
+      await Promise.all(open.map((l) => loadPlaces(l.id).catch(() => {})))
       renderPlace()
     }
   }
